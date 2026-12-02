@@ -42,12 +42,18 @@ class PrivateNetworkAccessMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
+        path = scope.get("path", "/")
+
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 # Remover posible duplicado previo y agregar el encabezado PNA
                 new_headers = [(k, v) for k, v in headers if k.lower() != b"access-control-allow-private-network"]
                 new_headers.append((b"access-control-allow-private-network", b"true"))
+                # Evitar caché agresiva de navegador en HTML y JS tras despliegues en Cloud Run
+                if path == "/" or path.endswith(".html") or path.endswith(".js"):
+                    new_headers = [(k, v) for k, v in new_headers if k.lower() != b"cache-control"]
+                    new_headers.append((b"cache-control", b"no-cache, no-store, must-revalidate"))
                 message["headers"] = new_headers
             await send(message)
 

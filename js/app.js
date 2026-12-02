@@ -2207,6 +2207,11 @@ class JardinesApp {
     const cleanEmail = userInput.toLowerCase();
 
     // 1. Intentar autenticación con Backend en vivo (FastAPI / Cloud Run)
+    if (window.apiClient) {
+      if (!window.apiClient.isBackendOnline) {
+        await window.apiClient.checkConnection();
+      }
+    }
     if (window.apiClient && window.apiClient.isBackendOnline) {
       try {
         const res = await window.apiClient.login(userInput, passInput);
@@ -4115,9 +4120,28 @@ class JardinesApp {
     }
 
     // 4. Si el backend está en línea, validar primero en el servidor (para aplicar 2FA, tokens firmados y Trazabilidad)
+    if (window.apiClient && !window.apiClient.isBackendOnline) {
+      await window.apiClient.checkConnection();
+    }
     if (window.apiClient && window.apiClient.isBackendOnline) {
       try {
-        const res = await window.apiClient.login(userVal, passVal);
+        let res = await window.apiClient.login(userVal, passVal);
+        // Si es un admin creado localmente en navegador (custom_admins) y el backend reinició su SQLite, auto-sincronizarlo
+        if (res && res._httpStatus === 404 && customMatch) {
+          try {
+            await window.apiClient.createAdmin({
+              name: customMatch.name || 'Administrador',
+              document_id: customMatch.documentId || `034-${String(Date.now()).slice(-7)}-0`,
+              email: customMatch.email,
+              phone: customMatch.phone || '(809) 555-0100',
+              password: customMatch.password || passVal,
+              subscription_exempt: Boolean(customMatch.subscriptionExempt || exemptionsMap[customMatch.email.toLowerCase()])
+            });
+            res = await window.apiClient.login(customMatch.email, customMatch.password || passVal);
+          } catch (syncErr) {
+            console.warn('Auto-sincronización admin local -> backend:', syncErr);
+          }
+        }
         if (res && res.requires_2fa && res.challenge_token) {
           this.pending2FA = {
             portal: 'admin',

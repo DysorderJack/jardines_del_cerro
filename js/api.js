@@ -7,7 +7,7 @@
 class ApiClient {
   constructor() {
     this.remoteApi = 'https://jardines-del-cerro.onrender.com/api';
-    this.cloudRunApi = ''; // Si tienes una URL de Cloud Run dedicada, puedes colocarla aquí como fallback
+    this.cloudRunApi = 'https://jardines-del-cerro-976758200291.us-central1.run.app/api';
 
     const isLocal = !window.location.hostname || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.protocol === 'file:';
     const isSameHost = window.location.origin && (window.location.hostname.endsWith('run.app') || window.location.hostname.endsWith('onrender.com'));
