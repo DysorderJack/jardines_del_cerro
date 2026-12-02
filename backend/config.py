@@ -49,6 +49,8 @@ PAYPAL_BASE_URL = (
 )
 
 # Seguridad y CORS
+SECRET_KEY = get_clean_env("SECRET_KEY", "jc-iv-utesa-2026-secure-hmac-signing-key-inf424")
+TOKEN_EXPIRE_MINUTES = int(get_clean_env("ACCESS_TOKEN_EXPIRE_MINUTES", "480"))
 CORS_ORIGINS = [
     "*",  # Permite conexión desde cualquier cliente frontend en desarrollo o despliegue
 ]

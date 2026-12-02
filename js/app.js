@@ -2206,84 +2206,26 @@ class JardinesApp {
     const normInput = this.normalizeDoc(userInput);
     const cleanEmail = userInput.toLowerCase();
 
-    // 1. Intentar autenticación con Backend en vivo (FastAPI / Render)
+    // 1. Intentar autenticación con Backend en vivo (FastAPI / Cloud Run)
     if (window.apiClient && window.apiClient.isBackendOnline) {
       try {
         const res = await window.apiClient.login(userInput, passInput);
+        if (res && res.requires_2fa && res.challenge_token) {
+          this.pending2FA = {
+            portal: 'resident',
+            challengeToken: res.challenge_token,
+            method: res.two_factor_method || 'totp',
+            maskedEmail: res.masked_email || cleanEmail,
+            emailSent: res.email_sent,
+            emailError: res.email_error,
+            passwordUsed: passInput,
+            userInput
+          };
+          this.open2FALoginModal();
+          return;
+        }
         if (res && res.success && res.user) {
-          // Usuario autenticado exitosamente en el backend
-          let localUser = this.registeredUsers.find(u =>
-            (u.documentId && this.normalizeDoc(u.documentId) === this.normalizeDoc(res.user.document_id)) ||
-            (u.email && u.email.toLowerCase() === (res.user.email || '').toLowerCase())
-          );
-
-          if (localUser) {
-            localUser.status = 'approved';
-            localUser.password = passInput;
-            if (res.user.role) localUser.role = res.user.role;
-            if (res.user.unit) localUser.unit = res.user.unit;
-            if (res.user.name) localUser.name = res.user.name;
-          } else {
-            const now = new Date();
-            const currentMonthYear = now.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
-            const capitalizedMonth = currentMonthYear.charAt(0).toUpperCase() + currentMonthYear.slice(1);
-            const todayShort = now.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
-            const initials = res.user.avatar || (res.user.name || '').split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase() || 'US';
-            localUser = {
-              id: res.user.id || `usr-${(res.user.unit || '101').toLowerCase()}-${Date.now()}`,
-              name: res.user.name,
-              documentId: res.user.document_id,
-              email: res.user.email,
-              phone: res.user.phone || '',
-              unit: res.user.unit || '101',
-              role: res.user.role || 'owner',
-              roleLabel: res.user.role_label || (res.user.role === 'owner' ? 'Propietario Residente' : 'Inquilino Arrendatario'),
-              aliquot: res.user.aliquot || '4.65%',
-              password: passInput,
-              status: 'approved',
-              avatar: initials,
-              aiAccess: {
-                enabled: true,
-                tier: 'Servicio Residente Incluido'
-              },
-              accountData: {
-                unit: res.user.unit,
-                type: `Apartamento · Unidad ${res.user.unit}`,
-                resident: res.user.role === 'owner' ? 'Propietario Titular' : 'Inquilino Arrendatario',
-                sqm: 120,
-                bedrooms: 3,
-                bathrooms: 2,
-                status: 'Al día',
-                statusNote: `${res.user.role_label || 'Residente'} · Unidad ${res.user.unit}`,
-                nextFee: `15 ${todayShort}`,
-                nextFeeNote: 'Cuota de mantenimiento mensual',
-                activeRequests: 0,
-                activities: [],
-                cuotas: [
-                  {
-                    period: capitalizedMonth,
-                    due: `15 ${todayShort}`,
-                    amount: 'RD$ 6,500.00',
-                    status: 'Pendiente',
-                    badge: 'badge-warning'
-                  }
-                ],
-                pagos: [],
-                tickets: [],
-                documentos: []
-              }
-            };
-            this.registeredUsers.push(localUser);
-          }
-
-          this.currentUser = localUser;
-          this.isOwnerLoggedIn = true;
-          this.saveAllState();
-          if (pendingAlert) pendingAlert.style.display = 'none';
-
-          this.updateResidentSidebar();
-          this.renderOwnerState();
-          this.showToast(`Bienvenido a tu portal, ${localUser.name}`);
+          this.completeResidentBackendLogin(res, passInput);
           return;
         } else if (res && res.detail) {
           if (res.detail.includes('esperando aprobación') || res.detail.includes('pending')) {
@@ -2351,8 +2293,86 @@ class JardinesApp {
   logoutResident() {
     this.isOwnerLoggedIn = false;
     this.currentUser = null;
+    this.twoFactorSetupState = null;
+    if (window.apiClient) window.apiClient.clearAuthToken();
     this.renderOwnerState();
     this.showToast("Sesión cerrada correctamente.");
+  }
+
+  completeResidentBackendLogin(res, passInput = '') {
+    const pendingAlert = document.getElementById('resident-pending-alert');
+    let localUser = this.registeredUsers.find(u =>
+      (u.documentId && this.normalizeDoc(u.documentId) === this.normalizeDoc(res.user.document_id)) ||
+      (u.email && u.email.toLowerCase() === (res.user.email || '').toLowerCase())
+    );
+
+    if (localUser) {
+      localUser.status = 'approved';
+      if (passInput) localUser.password = passInput;
+      if (res.user.id) localUser.id = res.user.id;
+      if (res.user.role) localUser.role = res.user.role;
+      if (res.user.unit) localUser.unit = res.user.unit;
+      if (res.user.name) localUser.name = res.user.name;
+      localUser.two_factor_enabled = Boolean(res.user.two_factor_enabled);
+      localUser.two_factor_method = res.user.two_factor_method || 'totp';
+    } else {
+      const now = new Date();
+      const currentMonthYear = now.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+      const capitalizedMonth = currentMonthYear.charAt(0).toUpperCase() + currentMonthYear.slice(1);
+      const todayShort = now.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+      const initials = res.user.avatar || (res.user.name || '').split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase() || 'US';
+      localUser = {
+        id: res.user.id || `usr-${(res.user.unit || '101').toLowerCase()}-${Date.now()}`,
+        name: res.user.name,
+        documentId: res.user.document_id,
+        email: res.user.email,
+        phone: res.user.phone || '',
+        unit: res.user.unit || '101',
+        role: res.user.role || 'owner',
+        roleLabel: res.user.role_label || (res.user.role === 'owner' ? 'Propietario Residente' : 'Inquilino Arrendatario'),
+        aliquot: res.user.aliquot || '4.65%',
+        password: passInput,
+        status: 'approved',
+        avatar: initials,
+        two_factor_enabled: Boolean(res.user.two_factor_enabled),
+        two_factor_method: res.user.two_factor_method || 'totp',
+        aiAccess: { enabled: true, tier: 'Servicio Residente Incluido' },
+        accountData: {
+          unit: res.user.unit,
+          type: `Apartamento · Unidad ${res.user.unit}`,
+          resident: res.user.role === 'owner' ? 'Propietario Titular' : 'Inquilino Arrendatario',
+          sqm: 120,
+          bedrooms: 3,
+          bathrooms: 2,
+          status: 'Al día',
+          statusNote: `${res.user.role_label || 'Residente'} · Unidad ${res.user.unit}`,
+          nextFee: `15 ${todayShort}`,
+          nextFeeNote: 'Cuota de mantenimiento mensual',
+          activeRequests: 0,
+          activities: [],
+          cuotas: [{
+            period: capitalizedMonth,
+            due: `15 ${todayShort}`,
+            amount: 'RD$ 6,500.00',
+            status: 'Pendiente',
+            badge: 'badge-warning'
+          }],
+          pagos: [],
+          tickets: [],
+          documentos: []
+        }
+      };
+      this.registeredUsers.push(localUser);
+    }
+
+    this.currentUser = localUser;
+    this.isOwnerLoggedIn = true;
+    this.saveAllState();
+    if (pendingAlert) pendingAlert.style.display = 'none';
+
+    this.updateResidentSidebar();
+    this.renderOwnerState();
+    this.showToast(`Bienvenido a tu portal, ${localUser.name}`);
   }
 
   // Compatibilidad con invocaciones previas
@@ -4094,11 +4114,51 @@ class JardinesApp {
       return;
     }
 
+    // 4. Si el backend está en línea, validar primero en el servidor (para aplicar 2FA, tokens firmados y Trazabilidad)
+    if (window.apiClient && window.apiClient.isBackendOnline) {
+      try {
+        const res = await window.apiClient.login(userVal, passVal);
+        if (res && res.requires_2fa && res.challenge_token) {
+          this.pending2FA = {
+            portal: 'admin',
+            challengeToken: res.challenge_token,
+            method: res.two_factor_method || 'totp',
+            maskedEmail: res.masked_email || cleanUser,
+            emailSent: res.email_sent,
+            emailError: res.email_error,
+            userVal
+          };
+          this.open2FALoginModal();
+          return;
+        }
+        if (res && res.success && res.user && (res.user.role === 'admin' || res.user.role === 'superadmin')) {
+          if (exemptionsMap[(res.user.email || '').toLowerCase()] === true) {
+            res.user.subscription_exempt = true;
+            res.user.subscriptionExempt = true;
+          }
+          this.completeAdminLoginSession(res.user);
+          return;
+        }
+        if (res && res._httpStatus === 401) {
+          if (errorBox) {
+            errorBox.innerHTML = `❌ ${res.detail || 'Contraseña incorrecta de administrador.'}`;
+            errorBox.style.display = 'block';
+          } else {
+            this.showToast(res.detail || 'Contraseña incorrecta de administrador.', 'error');
+          }
+          return;
+        }
+      } catch (err) {
+        console.warn('Fallo en autenticación con backend:', err);
+      }
+    }
+
     if (isSuperAdminAccount) {
       authenticated = true;
       this.isSuperAdmin = true;
       adminName = 'Super Administrador (Desarrollador)';
       this.currentUser = {
+        id: 'usr-admin',
         name: 'Super Administrador (Desarrollador)',
         email: 'admin@jardinesdelcerro.do',
         role: 'superadmin',
@@ -4112,6 +4172,7 @@ class JardinesApp {
       adminName = 'Lic. Fernando Morales (Gerencia Condominal)';
       const isExempt = Boolean(exemptionsMap['gerencia@jardinesdelcerro.do']);
       this.currentUser = {
+        id: 'usr-admin-gerencia',
         name: 'Lic. Fernando Morales',
         email: 'gerencia@jardinesdelcerro.do',
         role: 'admin',
@@ -4125,6 +4186,7 @@ class JardinesApp {
       adminName = customMatch.name;
       const isExempt = Boolean(customMatch.subscriptionExempt || exemptionsMap[customMatch.email.toLowerCase()]);
       this.currentUser = {
+        id: customMatch.id || 'usr-custom-admin',
         name: customMatch.name,
         email: customMatch.email,
         document_id: customMatch.documentId,
@@ -4133,46 +4195,10 @@ class JardinesApp {
         isSuperAdmin: false,
         subscriptionExempt: isExempt
       };
-    } else if (window.apiClient && window.apiClient.isBackendOnline) {
-      // 4. Intento con backend online si no coincidió en local
-      try {
-        const res = await window.apiClient.login(userVal, passVal);
-        if (res && res.success && res.user && (res.user.role === 'admin' || res.user.role === 'superadmin')) {
-          authenticated = true;
-          adminName = res.user.name || 'Administración Condominal';
-          this.currentUser = res.user;
-          this.isSuperAdmin = (res.user.role === 'superadmin' || res.user.is_superadmin === true);
-          if (exemptionsMap[(res.user.email || '').toLowerCase()] === true) {
-            this.currentUser.subscriptionExempt = true;
-          }
-        }
-      } catch (err) {
-        console.warn('Fallo en autenticación con backend:', err);
-      }
     }
 
     if (authenticated) {
-      this.isAdminLoggedIn = true;
-      const isSub = this.isAdminSubscribed();
-
-      if (this.isSuperAdmin) {
-        this.activeAdminTab = 'inventario';
-        this.renderAdminState();
-        this.showToast(`👑 Bienvenido, Super Administrador. Acceso total permanente (Exento de Suscripción).`);
-      } else if (!isSub) {
-        // Justo al iniciar sesión, salta de inmediato la ventana mostrando los planes de suscripción
-        this.activeAdminTab = 'suscripcion_admin';
-        this.renderAdminState();
-        this.openAdminPaypalSubscriptionModal('admin-plan-monthly');
-        this.showToast(`⚠️ Suscripción del Sistema requerida para habilitar las funciones de administración. Por favor autoriza el plan vía PayPal.`, 'warning');
-      } else {
-        this.activeAdminTab = 'inventario';
-        this.renderAdminState();
-        this.showToast(`Bienvenido a la administración, ${adminName}. Suscripción activa.`);
-      }
-
-      if (passInput) passInput.value = '';
-      if (errorBox) errorBox.style.display = 'none';
+      this.completeAdminLoginSession(this.currentUser);
     } else {
       if (errorBox) {
         errorBox.innerHTML = '❌ Credenciales incorrectas. Verifica tu usuario y contraseña de administrador.';
@@ -4183,10 +4209,53 @@ class JardinesApp {
     }
   }
 
+  completeAdminLoginSession(userObj) {
+    const passInput = document.getElementById('admin-login-pass');
+    const errorBox = document.getElementById('admin-login-error');
+    const exemptionsMap = this.loadStorage('jc_admin_exemptions_v1', {});
+
+    const emailLow = (userObj?.email || '').toLowerCase();
+    const isSuper = Boolean(userObj?.role === 'superadmin' || userObj?.is_superadmin || userObj?.isSuperAdmin || emailLow === 'admin@jardinesdelcerro.do');
+    const isExempt = Boolean(isSuper || userObj?.subscription_exempt || userObj?.subscriptionExempt || exemptionsMap[emailLow]);
+
+    this.currentUser = {
+      ...userObj,
+      isSuperAdmin: isSuper,
+      is_superadmin: isSuper,
+      subscriptionExempt: isExempt,
+      subscription_exempt: isExempt,
+    };
+    this.isSuperAdmin = isSuper;
+    this.isAdminLoggedIn = true;
+
+    const isSub = this.isAdminSubscribed();
+    const adminName = this.currentUser.name || 'Administración Condominal';
+
+    if (this.isSuperAdmin) {
+      this.activeAdminTab = 'inventario';
+      this.renderAdminState();
+      this.showToast(`👑 Bienvenido, Super Administrador. Acceso total permanente (Exento de Suscripción).`);
+    } else if (!isSub) {
+      this.activeAdminTab = 'suscripcion_admin';
+      this.renderAdminState();
+      this.openAdminPaypalSubscriptionModal('admin-plan-monthly');
+      this.showToast(`⚠️ Suscripción del Sistema requerida para habilitar las funciones de administración. Por favor autoriza el plan vía PayPal.`, 'warning');
+    } else {
+      this.activeAdminTab = 'inventario';
+      this.renderAdminState();
+      this.showToast(`Bienvenido a la administración, ${adminName}. Suscripción activa.`);
+    }
+
+    if (passInput) passInput.value = '';
+    if (errorBox) errorBox.style.display = 'none';
+  }
+
   logoutAdmin() {
     this.isAdminLoggedIn = false;
     this.isSuperAdmin = false;
     this.currentUser = null;
+    this.twoFactorSetupState = null;
+    if (window.apiClient) window.apiClient.clearAuthToken();
     const passInput = document.getElementById('admin-login-pass');
     if (passInput) passInput.value = '';
     const errorBox = document.getElementById('admin-login-error');
@@ -4290,6 +4359,10 @@ class JardinesApp {
     if (tabName === 'pagos_inquilinos') {
       this.fetchTenantPayments();
     }
+
+    if (tabName === 'trazabilidad') {
+      this.loadAdminAuditLogs();
+    }
   }
 
   renderAdminTabContent() {
@@ -4322,6 +4395,12 @@ class JardinesApp {
     // Pestaña Oficial: Pagos de Inquilinos & Facturación Electrónica e-CF Tipo E32 / R32
     if (this.activeAdminTab === 'pagos_inquilinos') {
       this.renderTenantPaymentsTab(panel);
+      return;
+    }
+
+    // Pestaña Exclusiva Administración: Trazabilidad & Auditoría
+    if (this.activeAdminTab === 'trazabilidad') {
+      this.renderAdminTraceabilityTab(panel);
       return;
     }
 
@@ -8753,6 +8832,119 @@ class JardinesApp {
             </div>
           `}
 
+          <!-- Card 2FA: Autenticación en Dos Factores (Opcional - Todos los Usuarios) -->
+          <div class="profile-card" style="grid-column: 1 / -1; border: 1.5px solid ${user.two_factor_enabled ? '#10B981' : 'var(--linen)'};">
+            <div class="profile-card-header" style="justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+              <div style="display: flex; align-items: center; gap: 12px;">
+                <div class="profile-card-icon" style="background: ${user.two_factor_enabled ? '#ECFDF5' : '#EEF2FF'}; color: ${user.two_factor_enabled ? '#059669' : '#4338CA'};">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                </div>
+                <div>
+                  <h3 class="profile-card-title">Autenticación en Dos Factores (2FA)</h3>
+                  <div class="profile-card-subtitle">Capa adicional opcional de seguridad al iniciar sesión (App Autenticadora QR o Correo Electrónico)</div>
+                </div>
+              </div>
+              <span class="badge ${user.two_factor_enabled ? 'badge-success' : 'badge-warning'}" style="font-size: 11.5px; padding: 5px 12px;">
+                ${user.two_factor_enabled
+                  ? `✓ Activado (${(user.two_factor_method || 'totp').toUpperCase() === 'EMAIL' ? 'Correo OTP' : 'App TOTP'})`
+                  : 'Opcional · Desactivado'}
+              </span>
+            </div>
+
+            ${!window.apiClient || !window.apiClient.isBackendOnline ? `
+              <div style="background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; padding: 12px 14px; border-radius: 8px; font-size: 12.5px;">
+                ℹ️ La gestión de 2FA requiere conexión activa con el servidor backend. Verifica tu conexión e intenta nuevamente.
+              </div>
+            ` : (user.two_factor_enabled ? `
+              ${this.twoFactorBackupCodes && this.twoFactorBackupCodes.length > 0 ? `
+                <div style="background: #FEF3C7; border: 1.5px solid #F59E0B; border-radius: 10px; padding: 16px; margin-bottom: 16px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                    <strong style="color: #92400E; font-size: 13.5px;">🔑 Guarda tus Códigos de Respaldo (Se muestran una sola vez)</strong>
+                    <button type="button" class="btn-outline" style="font-size: 11px; padding: 4px 10px;" onclick="window.app.copy2FABackupCodes();">📋 Copiar Códigos</button>
+                  </div>
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px;">
+                    ${this.twoFactorBackupCodes.map(c => `<code style="background: #FFFFFF; border: 1px solid #FCD34D; padding: 6px 10px; border-radius: 6px; font-weight: 700; text-align: center; color: #1F2937;">${c}</code>`).join('')}
+                  </div>
+                </div>
+              ` : ''}
+              <div style="background: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; font-size: 12.5px; color: #065F46;">
+                🛡️ Tu cuenta está protegida con verificación en dos pasos mediante <strong>${(user.two_factor_method || 'totp').toUpperCase() === 'EMAIL' ? `Código por Correo (${user.email})` : 'Aplicación Autenticadora (Google Authenticator / Authy)'}</strong>.
+              </div>
+              <form onsubmit="window.app.disableUser2FA(event, '${roleContext}');" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; align-items: end;">
+                <div>
+                  <label class="form-label" style="font-size: 12px; font-weight: 600;">Contraseña Actual (para desactivar)</label>
+                  <input type="password" id="twofa-disable-pass" class="form-input" required placeholder="Ingresa tu contraseña">
+                </div>
+                ${(user.two_factor_method || 'totp') === 'totp' ? `
+                  <div>
+                    <label class="form-label" style="font-size: 12px; font-weight: 600;">Código 2FA Actual (opcional o respaldo)</label>
+                    <input type="text" id="twofa-disable-code" class="form-input" placeholder="000000" maxlength="16">
+                  </div>
+                ` : ''}
+                <div>
+                  <button type="submit" class="btn-outline" style="width: 100%; justify-content: center; color: #DC2626; border-color: rgba(220,38,38,0.35); padding: 10px 16px;">
+                    🔓 Desactivar 2FA
+                  </button>
+                </div>
+              </form>
+            ` : `
+              ${!this.twoFactorSetupState ? `
+                <p style="font-size: 12.5px; color: var(--dust); margin-bottom: 14px;">
+                  Elige tu método preferido de segundo factor. Puedes activarlo o desactivarlo en cualquier momento.
+                </p>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px;">
+                  <button type="button" onclick="window.app.select2FASetupMethod('totp', '${roleContext}');" style="text-align: left; padding: 14px; border-radius: 10px; border: 2px solid ${(this.twoFactorSelectedMethod || 'totp') === 'totp' ? 'var(--pine)' : 'var(--linen)'}; background: ${(this.twoFactorSelectedMethod || 'totp') === 'totp' ? '#F0FDF4' : 'var(--surface)'}; cursor: pointer;">
+                    <div style="font-weight: 700; font-size: 13.5px; color: var(--ink); margin-bottom: 4px;">📱 App Autenticadora (QR / TOTP)</div>
+                    <div style="font-size: 11.5px; color: var(--dust);">Google Authenticator, Microsoft Authenticator o Authy. Recomendado: funciona incluso sin correo.</div>
+                  </button>
+                  <button type="button" onclick="window.app.select2FASetupMethod('email', '${roleContext}');" style="text-align: left; padding: 14px; border-radius: 10px; border: 2px solid ${this.twoFactorSelectedMethod === 'email' ? 'var(--pine)' : 'var(--linen)'}; background: ${this.twoFactorSelectedMethod === 'email' ? '#F0FDF4' : 'var(--surface)'}; cursor: pointer;">
+                    <div style="font-weight: 700; font-size: 13.5px; color: var(--ink); margin-bottom: 4px;">📧 Código por Correo Electrónico</div>
+                    <div style="font-size: 11.5px; color: var(--dust);">Recibe un código temporal de 6 dígitos en <strong>${user.email || 'tu correo'}</strong> al iniciar sesión.</div>
+                  </button>
+                </div>
+                <button type="button" class="btn-primary" onclick="window.app.start2FASetup('${roleContext}');" style="padding: 11px 22px;">
+                  🔐 Configurar y Activar 2FA (${(this.twoFactorSelectedMethod || 'totp') === 'totp' ? 'App QR' : 'Correo OTP'})
+                </button>
+              ` : `
+                <div style="background: var(--surface); border: 1px solid var(--linen); border-radius: 12px; padding: 18px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                    <strong style="font-size: 14px; color: var(--pine);">
+                      ${this.twoFactorSetupState.method === 'totp' ? 'Paso 1: Escanea el Código QR en tu App Autenticadora' : 'Paso 1: Revisa tu Correo Electrónico'}
+                    </strong>
+                    <button type="button" class="btn-outline" style="font-size: 11px; padding: 4px 10px;" onclick="window.app.cancel2FASetup('${roleContext}');">Cancelar</button>
+                  </div>
+
+                  ${this.twoFactorSetupState.method === 'totp' ? `
+                    <div style="display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin-bottom: 16px;">
+                      ${this.twoFactorSetupState.qr_data_uri ? `
+                        <div style="background: #FFFFFF; padding: 10px; border-radius: 12px; border: 1px solid var(--linen);">
+                          <img src="${this.twoFactorSetupState.qr_data_uri}" alt="Código QR 2FA" style="width: 170px; height: 170px; display: block;">
+                        </div>
+                      ` : ''}
+                      <div style="flex: 1; min-width: 220px; font-size: 12.5px; color: var(--ink);">
+                        <p style="margin: 0 0 8px 0;">Abre <strong>Google Authenticator</strong>, <strong>Authy</strong> o <strong>Microsoft Authenticator</strong> y escanea este código QR.</p>
+                        <div style="font-size: 11px; color: var(--dust); margin-bottom: 4px;">Si prefieres ingresarlo manualmente, usa esta clave secreta:</div>
+                        <code style="display: inline-block; background: #FFFFFF; border: 1px solid var(--linen); padding: 6px 10px; border-radius: 6px; font-size: 13px; font-weight: 700; letter-spacing: 1px; user-select: all;">${this.twoFactorSetupState.secret}</code>
+                      </div>
+                    </div>
+                  ` : `
+                    <div style="background: ${this.twoFactorSetupState.email_sent ? '#ECFDF5' : '#FFFBEB'}; border: 1px solid ${this.twoFactorSetupState.email_sent ? '#A7F3D0' : '#FDE68A'}; color: ${this.twoFactorSetupState.email_sent ? '#065F46' : '#92400E'}; padding: 12px 14px; border-radius: 8px; font-size: 12.5px; margin-bottom: 14px;">
+                      ${this.twoFactorSetupState.message}
+                    </div>
+                  `}
+
+                  <form onsubmit="window.app.confirmEnable2FA(event, '${roleContext}');" style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
+                    <div style="flex: 1; min-width: 200px;">
+                      <label class="form-label" style="font-size: 12px; font-weight: 700;">Paso 2: Ingresa el código de 6 dígitos para confirmar</label>
+                      <input type="text" id="twofa-enable-code-input" class="form-input" placeholder="000000" maxlength="6" required style="font-family: monospace; font-size: 18px; letter-spacing: 4px; font-weight: 700;">
+                    </div>
+                    <button type="submit" class="btn-primary" style="padding: 11px 22px;">✓ Confirmar y Activar 2FA</button>
+                  </form>
+                </div>
+              `}
+            `)}
+          </div>
+
           <!-- Card de Dispositivo & Sesión Activa -->
           <div class="profile-card" style="${isAdmin ? 'grid-column: span 1;' : 'grid-column: 1 / -1;'}">
             <div class="profile-card-header">
@@ -9690,6 +9882,524 @@ class JardinesApp {
     `);
     printWin.document.close();
     this.showToast(`🖨️ Abriendo diálogo de impresión para ${rep.code}`);
+  }
+
+  // =========================================================================
+  // UTILIDAD SEGURA & AUTENTICACIÓN EN DOS FACTORES (2FA) - TODOS LOS USUARIOS
+  // =========================================================================
+
+  _escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  open2FALoginModal() {
+    const modal = document.getElementById('two-factor-login-modal');
+    const subtitle = document.getElementById('twofa-login-subtitle');
+    const notice = document.getElementById('twofa-login-notice');
+    const errBox = document.getElementById('twofa-login-error');
+    const inputEl = document.getElementById('twofa-login-code-input');
+    const backupChk = document.getElementById('twofa-login-backup-chk');
+    const resendWrap = document.getElementById('twofa-login-resend-wrap');
+
+    const ctx = this.pending2FA || {};
+    const isEmail = (ctx.method || '').toLowerCase() === 'email';
+
+    if (subtitle) {
+      subtitle.innerText = isEmail
+        ? `Código de 6 dígitos enviado a ${ctx.maskedEmail || 'tu correo'}`
+        : 'Código temporal de 6 dígitos de tu App Autenticadora (Google Authenticator / Authy)';
+    }
+
+    if (notice) {
+      if (isEmail) {
+        notice.innerHTML = ctx.emailSent
+          ? `📧 Hemos enviado un código de verificación temporal a <strong>${this._escapeHtml(ctx.maskedEmail || '')}</strong>. Expira en 5 minutos.`
+          : `⚠️ Aviso del servidor de correo: ${this._escapeHtml(ctx.emailError || 'No hay proveedor SMTP/Brevo activo.')} Si dispones de un <strong>código de respaldo (JDC-XXXX-XXXX)</strong>, puedes usarlo abajo.`;
+      } else {
+        notice.innerHTML = `📱 Abre tu aplicación autenticadora e ingresa el código actual de 6 dígitos para <strong>Jardines del Cerro IV</strong>.`;
+      }
+    }
+
+    if (resendWrap) resendWrap.style.display = isEmail ? 'block' : 'none';
+    if (errBox) { errBox.style.display = 'none'; errBox.innerHTML = ''; }
+    if (backupChk) backupChk.checked = false;
+    if (inputEl) {
+      inputEl.value = '';
+      inputEl.placeholder = '000000';
+      inputEl.maxLength = 6;
+    }
+    if (modal) {
+      modal.style.display = 'flex';
+      setTimeout(() => { if (inputEl) inputEl.focus(); }, 100);
+    }
+  }
+
+  close2FALoginModal() {
+    const modal = document.getElementById('two-factor-login-modal');
+    if (modal) modal.style.display = 'none';
+    this.pending2FA = null;
+  }
+
+  toggle2FABackupInput(isBackup) {
+    const inputEl = document.getElementById('twofa-login-code-input');
+    const labelEl = document.getElementById('twofa-login-code-label');
+    if (!inputEl) return;
+    inputEl.value = '';
+    if (isBackup) {
+      inputEl.placeholder = 'JDC-XXXX-XXXX';
+      inputEl.maxLength = 16;
+      if (labelEl) labelEl.innerText = 'Código de Respaldo (un solo uso)';
+    } else {
+      inputEl.placeholder = '000000';
+      inputEl.maxLength = 6;
+      if (labelEl) labelEl.innerText = 'Código de Verificación';
+    }
+    inputEl.focus();
+  }
+
+  async submit2FALoginVerification(e) {
+    if (e) e.preventDefault();
+    if (!this.pending2FA || !this.pending2FA.challengeToken) return;
+
+    const codeInput = document.getElementById('twofa-login-code-input');
+    const backupChk = document.getElementById('twofa-login-backup-chk');
+    const errBox = document.getElementById('twofa-login-error');
+    const submitBtn = document.getElementById('twofa-login-submit-btn');
+
+    const code = codeInput ? codeInput.value.trim() : '';
+    const isBackup = Boolean(backupChk && backupChk.checked);
+    if (!code) return;
+
+    if (submitBtn) submitBtn.disabled = true;
+    const res = await window.apiClient.verify2FA(this.pending2FA.challengeToken, code, isBackup);
+    if (submitBtn) submitBtn.disabled = false;
+
+    if (!res || !res.success || !res.user) {
+      if (errBox) {
+        errBox.innerHTML = `❌ ${this._escapeHtml((res && res.detail) || 'Código inválido o expirado.')}`;
+        errBox.style.display = 'block';
+      }
+      return;
+    }
+
+    const portal = this.pending2FA.portal;
+    const passUsed = this.pending2FA.passwordUsed || '';
+    this.close2FALoginModal();
+
+    if (portal === 'admin') {
+      this.completeAdminLoginSession(res.user);
+    } else {
+      this.completeResidentBackendLogin(res, passUsed);
+    }
+  }
+
+  async resend2FALoginEmail() {
+    if (!this.pending2FA || !this.pending2FA.challengeToken) return;
+    const res = await window.apiClient.resend2FAEmail(this.pending2FA.challengeToken);
+    if (res && res.success) {
+      this.showToast(res.email_sent ? '📧 Nuevo código enviado a tu correo.' : '⚠️ Se generó un nuevo código, pero SMTP no está configurado.');
+    } else {
+      this.showToast((res && res.detail) || 'No se pudo reenviar el código.', 'error');
+    }
+  }
+
+  select2FASetupMethod(method, roleContext) {
+    this.twoFactorSelectedMethod = method;
+    const panel = document.getElementById(roleContext === 'admin' ? 'admin-content-panel' : 'owner-content-panel');
+    if (panel) this.renderAccountSettings(panel, roleContext);
+  }
+
+  cancel2FASetup(roleContext) {
+    this.twoFactorSetupState = null;
+    const panel = document.getElementById(roleContext === 'admin' ? 'admin-content-panel' : 'owner-content-panel');
+    if (panel) this.renderAccountSettings(panel, roleContext);
+  }
+
+  async start2FASetup(roleContext) {
+    if (!this.currentUser || !window.apiClient) return;
+    const method = this.twoFactorSelectedMethod || 'totp';
+    const identifier = this.currentUser.id || this.currentUser.email || this.currentUser.document_id;
+    const res = await window.apiClient.setup2FA(identifier, method);
+    if (!res || !res.success) {
+      this.showToast((res && res.detail) || 'No se pudo iniciar la configuración 2FA.', 'error');
+      return;
+    }
+    this.twoFactorSetupState = res;
+    const panel = document.getElementById(roleContext === 'admin' ? 'admin-content-panel' : 'owner-content-panel');
+    if (panel) this.renderAccountSettings(panel, roleContext);
+  }
+
+  async confirmEnable2FA(e, roleContext) {
+    if (e) e.preventDefault();
+    if (!this.currentUser || !this.twoFactorSetupState || !window.apiClient) return;
+    const codeInput = document.getElementById('twofa-enable-code-input');
+    const code = codeInput ? codeInput.value.trim() : '';
+    const identifier = this.currentUser.id || this.currentUser.email || this.currentUser.document_id;
+    const res = await window.apiClient.enable2FA(
+      identifier,
+      this.twoFactorSetupState.method,
+      code,
+      this.twoFactorSetupState.secret || null
+    );
+    if (!res || !res.success) {
+      this.showToast((res && res.detail) || 'Código incorrecto para activar 2FA.', 'error');
+      return;
+    }
+
+    this.currentUser.two_factor_enabled = true;
+    this.currentUser.two_factor_method = this.twoFactorSetupState.method;
+    this.twoFactorBackupCodes = res.backup_codes || [];
+    this.twoFactorSetupState = null;
+    this.showToast('🔐 ¡Autenticación en Dos Factores (2FA) activada correctamente!');
+    const panel = document.getElementById(roleContext === 'admin' ? 'admin-content-panel' : 'owner-content-panel');
+    if (panel) this.renderAccountSettings(panel, roleContext);
+  }
+
+  async disableUser2FA(e, roleContext) {
+    if (e) e.preventDefault();
+    if (!this.currentUser || !window.apiClient) return;
+    const passInput = document.getElementById('twofa-disable-pass');
+    const codeInput = document.getElementById('twofa-disable-code');
+    const currentPassword = passInput ? passInput.value : '';
+    const code = codeInput ? codeInput.value.trim() : null;
+    const identifier = this.currentUser.id || this.currentUser.email || this.currentUser.document_id;
+
+    const res = await window.apiClient.disable2FA(identifier, currentPassword, code);
+    if (!res || !res.success) {
+      this.showToast((res && res.detail) || 'No se pudo desactivar el 2FA.', 'error');
+      return;
+    }
+
+    this.currentUser.two_factor_enabled = false;
+    this.twoFactorBackupCodes = null;
+    this.twoFactorSetupState = null;
+    this.showToast('2FA desactivado en tu cuenta.');
+    const panel = document.getElementById(roleContext === 'admin' ? 'admin-content-panel' : 'owner-content-panel');
+    if (panel) this.renderAccountSettings(panel, roleContext);
+  }
+
+  copy2FABackupCodes() {
+    if (!this.twoFactorBackupCodes || !this.twoFactorBackupCodes.length) return;
+    const text = this.twoFactorBackupCodes.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        this.showToast('📋 Códigos de respaldo copiados al portapapeles.');
+      });
+    } else {
+      alert(`Guarda estos códigos en un lugar seguro:\n\n${text}`);
+    }
+  }
+
+  // =========================================================================
+  // MÓDULO DE TRAZABILIDAD & AUDITORÍA (EXCLUSIVO ADMINISTRACIÓN)
+  // =========================================================================
+
+  renderAdminTraceabilityTab(panel) {
+    if (!this.isAdminLoggedIn) return;
+    const filters = this.auditFilters || { module: 'ALL', severity: 'ALL', search: '', date_from: '', date_to: '' };
+    const stats = this.auditStats || { total_events: 0, security_alerts: 0, events_last_24h: 0, chain_integrity: { verified: true } };
+    const logs = this.auditLogs || [];
+    const chainOk = stats.chain_integrity ? stats.chain_integrity.verified : true;
+
+    const severityBadge = (sev) => {
+      if (sev === 'CRITICAL') return '<span class="badge" style="background: #FEE2E2; color: #991B1B; font-weight: 800;">CRÍTICO</span>';
+      if (sev === 'WARNING') return '<span class="badge badge-warning">ALERTA</span>';
+      return '<span class="badge badge-success">INFO</span>';
+    };
+
+    const roleBadge = (role) => {
+      const r = (role || '').toLowerCase();
+      if (r === 'superadmin') return '<span class="badge" style="background:#EDE9FE;color:#5B21B6;">SuperAdmin</span>';
+      if (r === 'admin') return '<span class="badge badge-primary">Admin</span>';
+      if (r === 'owner') return '<span class="badge badge-accent">Propietario</span>';
+      if (r === 'tenant') return '<span class="badge" style="background:#E0F2FE;color:#0369A1;">Inquilino</span>';
+      return '<span class="badge" style="background:#F3F4F6;color:#4B5563;">Público / Sistema</span>';
+    };
+
+    panel.innerHTML = `
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 14px; margin-bottom: 20px;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <h2 style="font-family: var(--font-display); font-size: 24px; font-weight: 800; color: var(--ink); margin: 0;">Trazabilidad & Auditoría del Sistema</h2>
+            <span class="badge" style="background: ${chainOk ? '#DCFCE7' : '#FEE2E2'}; color: ${chainOk ? '#166534' : '#991B1B'}; font-weight: 700;">
+              ${chainOk ? '🛡️ Cadena SHA-256 Íntegra' : '⚠️ Alerta de Integridad'}
+            </span>
+          </div>
+          <p style="font-size: 13px; color: var(--dust); margin-top: 4px;">Registro inmutable de seguridad, accesos, 2FA, cobros, DGII y cambios operativos (Exclusivo Administración)</p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button class="btn-outline" onclick="window.app.loadAdminAuditLogs();" style="font-size: 12px; padding: 8px 14px;">🔄 Actualizar</button>
+          <button class="btn-primary" onclick="window.app.exportAdminAuditCsv();" style="font-size: 12px; padding: 8px 14px;">📥 Exportar CSV</button>
+          <button class="btn-accent" onclick="window.app.printAdminAuditPdf();" style="font-size: 12px; padding: 8px 14px;">🖨️ Imprimir / PDF</button>
+        </div>
+      </div>
+
+      <!-- KPI Cards de Trazabilidad -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 20px;">
+        <div class="stat-card">
+          <div class="stat-label">Total Eventos Registrados</div>
+          <div class="stat-value">${stats.total_events || logs.length}</div>
+          <div style="font-size: 11px; color: var(--dust);">Bitácora persistente inmutable</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Eventos Últimas 24h</div>
+          <div class="stat-value" style="color: var(--pine);">${stats.events_last_24h ?? 0}</div>
+          <div style="font-size: 11px; color: var(--dust);">Actividad reciente auditada</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Alertas y Eventos Críticos</div>
+          <div class="stat-value" style="color: ${(stats.security_alerts || 0) > 0 ? '#D97706' : '#059669'};">${stats.security_alerts ?? 0}</div>
+          <div style="font-size: 11px; color: var(--dust);">Fallos de acceso, 2FA y cambios clave</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Integridad Criptográfica</div>
+          <div class="stat-value" style="font-size: 18px; color: ${chainOk ? '#059669' : '#DC2626'};">${chainOk ? 'VERIFICADA' : 'ALTERADA'}</div>
+          <div style="font-size: 11px; color: var(--dust);">Encadenamiento hash SHA-256</div>
+        </div>
+      </div>
+
+      <!-- Barra de Filtros -->
+      <div style="background: var(--white); border: 1px solid var(--linen); border-radius: var(--radius-lg); padding: 16px; margin-bottom: 18px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; align-items: end;">
+          <div>
+            <label class="form-label" style="font-size: 11px; font-weight: 700;">Módulo</label>
+            <select id="audit-filter-module" class="form-select" onchange="window.app.applyAuditFilters();">
+              <option value="ALL" ${filters.module === 'ALL' ? 'selected' : ''}>Todos los módulos</option>
+              ${['AUTH', '2FA', 'PERFIL', 'SOLICITUDES', 'RESIDENTES', 'UNIDADES', 'PAGOS', 'ECF_DGII', 'VISITAS', 'MANTENIMIENTO', 'ASAMBLEAS', 'SUSCRIPCION', 'ADMINS', 'SYSTEM']
+                .map(m => `<option value="${m}" ${filters.module === m ? 'selected' : ''}>${m}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="form-label" style="font-size: 11px; font-weight: 700;">Severidad</label>
+            <select id="audit-filter-severity" class="form-select" onchange="window.app.applyAuditFilters();">
+              <option value="ALL" ${filters.severity === 'ALL' ? 'selected' : ''}>Todas</option>
+              <option value="INFO" ${filters.severity === 'INFO' ? 'selected' : ''}>INFO</option>
+              <option value="WARNING" ${filters.severity === 'WARNING' ? 'selected' : ''}>ALERTA (WARNING)</option>
+              <option value="CRITICAL" ${filters.severity === 'CRITICAL' ? 'selected' : ''}>CRÍTICO (CRITICAL)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" style="font-size: 11px; font-weight: 700;">Desde</label>
+            <input type="date" id="audit-filter-from" class="form-input" value="${this._escapeHtml(filters.date_from || '')}" onchange="window.app.applyAuditFilters();">
+          </div>
+          <div>
+            <label class="form-label" style="font-size: 11px; font-weight: 700;">Hasta</label>
+            <input type="date" id="audit-filter-to" class="form-input" value="${this._escapeHtml(filters.date_to || '')}" onchange="window.app.applyAuditFilters();">
+          </div>
+          <div>
+            <label class="form-label" style="font-size: 11px; font-weight: 700;">Buscar (usuario, IP, acción)</label>
+            <input type="text" id="audit-filter-search" class="form-input" placeholder="Ej. Ramona, E32, 127.0.0.1..." value="${this._escapeHtml(filters.search || '')}" onkeydown="if(event.key==='Enter'){event.preventDefault();window.app.applyAuditFilters();}">
+          </div>
+          <div>
+            <button type="button" class="btn-primary" style="width: 100%; justify-content: center; padding: 10px;" onclick="window.app.applyAuditFilters();">🔍 Filtrar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tabla de Registros -->
+      <div class="table-container" style="background: var(--white); border: 1px solid var(--linen); border-radius: var(--radius-lg); overflow-x: auto;">
+        ${!window.apiClient || !window.apiClient.isBackendOnline ? `
+          <div style="padding: 24px; text-align: center; color: #92400E; background: #FFFBEB;">
+            ⚠️ El backend no está conectado. La bitácora oficial de trazabilidad requiere conexión activa con el servidor FastAPI.
+          </div>
+        ` : (this.auditLoadError ? `
+          <div style="padding: 24px; text-align: center; color: #991B1B; background: #FEF2F2;">
+            🔒 ${this._escapeHtml(this.auditLoadError)}
+          </div>
+        ` : (logs.length === 0 ? `
+          <div style="padding: 28px; text-align: center; color: var(--dust);">
+            No se encontraron eventos de trazabilidad con los filtros seleccionados.
+          </div>
+        ` : `
+          <table class="data-table" style="width: 100%; font-size: 12px;">
+            <thead>
+              <tr>
+                <th>Fecha / Hora (RD)</th>
+                <th>Usuario Actor</th>
+                <th>Módulo / Acción</th>
+                <th>Descripción del Evento</th>
+                <th>Severidad</th>
+                <th>IP Origen</th>
+                <th>Detalle</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${logs.map(row => `
+                <tr>
+                  <td style="white-space: nowrap;">
+                    <div style="font-weight: 700; color: var(--ink);">${this._escapeHtml(row.timestamp_local)}</div>
+                    <div style="font-size: 10.5px; font-family: monospace; color: var(--dust);">${this._escapeHtml(row.event_uid)}</div>
+                  </td>
+                  <td>
+                    <div style="font-weight: 700;">${this._escapeHtml(row.actor_name)}</div>
+                    <div style="display: flex; align-items: center; gap: 5px; margin-top: 2px; flex-wrap: wrap;">
+                      ${roleBadge(row.actor_role)}
+                      ${row.actor_email ? `<span style="font-size: 10.5px; color: var(--dust);">${this._escapeHtml(row.actor_email)}</span>` : ''}
+                    </div>
+                  </td>
+                  <td>
+                    <div style="font-weight: 800; color: var(--pine); font-size: 11px;">${this._escapeHtml(row.module)}</div>
+                    <code style="font-size: 10.5px; background: var(--surface); padding: 1px 5px; border-radius: 4px;">${this._escapeHtml(row.action)}</code>
+                  </td>
+                  <td style="max-width: 300px;">${this._escapeHtml(row.summary)}</td>
+                  <td>${severityBadge(row.severity)}</td>
+                  <td style="font-family: monospace; font-size: 11px;">${this._escapeHtml(row.ip_address || '-')}</td>
+                  <td>
+                    <button type="button" class="btn-outline" style="font-size: 11px; padding: 4px 10px;" onclick="window.app.openAuditDetailModal('${this._escapeHtml(row.event_uid)}');">
+                      🔍 Ver
+                    </button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `))}
+      </div>
+    `;
+  }
+
+  applyAuditFilters() {
+    this.auditFilters = {
+      module: (document.getElementById('audit-filter-module') || {}).value || 'ALL',
+      severity: (document.getElementById('audit-filter-severity') || {}).value || 'ALL',
+      date_from: (document.getElementById('audit-filter-from') || {}).value || '',
+      date_to: (document.getElementById('audit-filter-to') || {}).value || '',
+      search: (document.getElementById('audit-filter-search') || {}).value?.trim() || '',
+    };
+    this.loadAdminAuditLogs();
+  }
+
+  async loadAdminAuditLogs() {
+    if (!window.apiClient || !window.apiClient.isBackendOnline) return;
+    this.auditLoadError = null;
+    const filters = this.auditFilters || { module: 'ALL', severity: 'ALL', search: '' };
+    const [logsRes, statsRes] = await Promise.all([
+      window.apiClient.getAuditLogs({ ...filters, limit: 150 }),
+      window.apiClient.getAuditStats()
+    ]);
+
+    if (statsRes && statsRes.success) {
+      this.auditStats = statsRes;
+    }
+    if (logsRes && logsRes.success) {
+      this.auditLogs = logsRes.items || [];
+    } else if (logsRes && logsRes.detail) {
+      this.auditLoadError = logsRes.detail;
+      this.auditLogs = [];
+    }
+
+    if (this.activeAdminTab === 'trazabilidad') {
+      const panel = document.getElementById('admin-content-panel');
+      if (panel) this.renderAdminTraceabilityTab(panel);
+    }
+  }
+
+  async exportAdminAuditCsv() {
+    try {
+      await window.apiClient.downloadAuditLogsCsv(this.auditFilters || {});
+      this.showToast('📥 Bitácora de trazabilidad exportada a CSV.');
+    } catch (e) {
+      this.showToast('No se pudo exportar la bitácora CSV. Verifica tu sesión de administrador.', 'error');
+    }
+  }
+
+  printAdminAuditPdf() {
+    const logs = this.auditLogs || [];
+    const printWin = window.open('', '_blank', 'width=1050,height=780');
+    if (!printWin) {
+      this.showToast('Permite las ventanas emergentes para imprimir el reporte de trazabilidad.', 'warning');
+      return;
+    }
+    printWin.document.write(`
+      <!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
+      <title>Bitácora de Trazabilidad · Jardines del Cerro IV</title>
+      <style>
+        body { font-family: Arial, sans-serif; color: #1F2937; padding: 24px; font-size: 11px; }
+        h1 { color: #1B3B36; margin: 0 0 4px 0; font-size: 18px; }
+        p { color: #4B5563; margin: 0 0 16px 0; }
+        table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+        th { background: #1B3B36; color: #fff; text-align: left; padding: 7px 8px; font-size: 10px; }
+        td { border-bottom: 1px solid #E5E7EB; padding: 6px 8px; vertical-align: top; }
+        tr:nth-child(even) td { background: #F9FAFB; }
+      </style></head><body>
+      <h1>Reporte Oficial de Trazabilidad & Auditoría · Torre Residencial Jardines del Cerro IV</h1>
+      <p>Generado por Administración el ${new Date().toLocaleString('es-DO')} · Total registros: ${logs.length}</p>
+      <table>
+        <thead><tr><th>ID Evento</th><th>Fecha/Hora (RD)</th><th>Actor</th><th>Módulo / Acción</th><th>Descripción</th><th>Severidad</th><th>IP</th></tr></thead>
+        <tbody>
+          ${logs.map(r => `<tr>
+            <td>${this._escapeHtml(r.event_uid)}</td>
+            <td>${this._escapeHtml(r.timestamp_local)}</td>
+            <td>${this._escapeHtml(r.actor_name)} (${this._escapeHtml(r.actor_role)})</td>
+            <td>${this._escapeHtml(r.module)} / ${this._escapeHtml(r.action)}</td>
+            <td>${this._escapeHtml(r.summary)}</td>
+            <td>${this._escapeHtml(r.severity)}</td>
+            <td>${this._escapeHtml(r.ip_address || '-')}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+      <script>window.onload = () => setTimeout(() => window.print(), 250);</script>
+      </body></html>
+    `);
+    printWin.document.close();
+  }
+
+  openAuditDetailModal(eventUid) {
+    const row = (this.auditLogs || []).find(r => r.event_uid === eventUid);
+    if (!row) return;
+    const modal = document.getElementById('audit-detail-modal');
+    const body = document.getElementById('audit-detail-modal-body');
+    if (!modal || !body) return;
+
+    const prettyJson = (raw) => {
+      if (!raw) return '<em style="color:var(--dust);">Sin datos</em>';
+      try {
+        return `<pre style="background:#111827;color:#F3F4F6;padding:10px;border-radius:8px;font-size:11px;overflow:auto;margin:0;">${this._escapeHtml(JSON.stringify(JSON.parse(raw), null, 2))}</pre>`;
+      } catch (e) {
+        return `<pre style="background:#111827;color:#F3F4F6;padding:10px;border-radius:8px;font-size:11px;overflow:auto;margin:0;">${this._escapeHtml(raw)}</pre>`;
+      }
+    };
+
+    body.innerHTML = `
+      <h3 style="font-family: var(--font-display); font-size: 18px; color: var(--pine); margin: 0 0 4px 0;">Detalle de Trazabilidad · ${this._escapeHtml(row.event_uid)}</h3>
+      <p style="font-size: 12px; color: var(--dust); margin: 0 0 16px 0;">${this._escapeHtml(row.timestamp_local)} (Hora Oficial RD)</p>
+
+      <div style="background: var(--surface); border: 1px solid var(--linen); border-radius: 10px; padding: 14px; font-size: 12.5px; margin-bottom: 16px;">
+        <div><strong>Actor:</strong> ${this._escapeHtml(row.actor_name)} (${this._escapeHtml(row.actor_role)}) ${row.actor_email ? `· ${this._escapeHtml(row.actor_email)}` : ''}</div>
+        <div><strong>Módulo / Acción:</strong> ${this._escapeHtml(row.module)} · <code>${this._escapeHtml(row.action)}</code></div>
+        <div><strong>Entidad:</strong> ${this._escapeHtml(row.entity_type || '-')} (${this._escapeHtml(row.entity_id || '-')})</div>
+        <div><strong>Resumen:</strong> ${this._escapeHtml(row.summary)}</div>
+        <div><strong>IP Origen:</strong> <code>${this._escapeHtml(row.ip_address || '-')}</code></div>
+        <div><strong>Agente / Navegador:</strong> <span style="font-size:11px;color:var(--dust);">${this._escapeHtml(row.user_agent || '-')}</span></div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px;">
+        <div>
+          <div style="font-size: 11px; font-weight: 700; color: var(--dust); margin-bottom: 4px; text-transform: uppercase;">Estado Anterior (Before)</div>
+          ${prettyJson(row.before_data)}
+        </div>
+        <div>
+          <div style="font-size: 11px; font-weight: 700; color: var(--dust); margin-bottom: 4px; text-transform: uppercase;">Estado Nuevo (After)</div>
+          ${prettyJson(row.after_data)}
+        </div>
+      </div>
+
+      <div style="background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 8px; padding: 10px 12px; font-size: 11px; color: #166534;">
+        <div><strong>Hash Anterior:</strong> <code style="word-break:break-all;">${this._escapeHtml(row.prev_hash || 'GENESIS')}</code></div>
+        <div style="margin-top:4px;"><strong>Hash SHA-256 Integridad:</strong> <code style="word-break:break-all;">${this._escapeHtml(row.integrity_hash)}</code></div>
+      </div>
+    `;
+    modal.style.display = 'flex';
+  }
+
+  closeAuditDetailModal() {
+    const modal = document.getElementById('audit-detail-modal');
+    if (modal) modal.style.display = 'none';
   }
 
 }

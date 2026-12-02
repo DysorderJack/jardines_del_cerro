@@ -1,12 +1,13 @@
 from datetime import datetime, timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request
 from sqlalchemy.orm import Session
 from database import get_db
 from models import Subscription, User, ElectronicInvoice
 from schemas import PayPalVerifySubscription, PayPalVerifyOrder, PayPalCancelSubscription
 from services.paypal_service import PayPalService
 from services.ecf_service import ECFService
+from services.audit_service import record_audit
 
 router = APIRouter(prefix="/api/paypal", tags=["Pasarela PayPal Subscriptions"])
 
@@ -69,7 +70,7 @@ def get_subscription_status(context: str, user_id: str = None, db: Session = Dep
     }
 
 @router.post("/verify-order")
-def verify_and_activate_order(payload: PayPalVerifyOrder, db: Session = Depends(get_db)):
+def verify_and_activate_order(payload: PayPalVerifyOrder, request: Request, db: Session = Depends(get_db)):
     """
     Verifica con la API de PayPal una orden capturada, activa la suscripción en el sistema
     y emite de manera automática la Factura Electrónica con Valor de Crédito Fiscal (e-CF Tipo E31).
@@ -149,6 +150,17 @@ def verify_and_activate_order(payload: PayPalVerifyOrder, db: Session = Depends(
         qr_url=ecf_data.get("qr_url") if ecf_data else None
     )
     db.add(new_sub)
+    record_audit(
+        db=db,
+        module="SUSCRIPCION",
+        action="PAYPAL_ORDER_ACTIVATED",
+        summary=f"Suscripción SaaS activada vía PayPal ({payload.order_id}) para {payer_email} · e-CF {ecf_data.get('encf') if ecf_data else 'N/A'}",
+        request=request,
+        entity_type="Subscription",
+        entity_id=payload.order_id,
+        after_data={"plan": payload.plan_name, "price_usd": payload.price_usd, "encf": ecf_data.get("encf") if ecf_data else None},
+        severity="INFO",
+    )
     db.commit()
 
     return {
@@ -242,6 +254,17 @@ def verify_and_activate_subscription(payload: PayPalVerifySubscription, db: Sess
         qr_url=ecf_data.get("qr_url") if ecf_data else None
     )
     db.add(new_sub)
+    record_audit(
+        db=db,
+        module="SUSCRIPCION",
+        action="PAYPAL_ORDER_ACTIVATED",
+        summary=f"Suscripción SaaS activada vía PayPal ({payload.order_id}) para {payer_email} · e-CF {ecf_data.get('encf') if ecf_data else 'N/A'}",
+        request=request,
+        entity_type="Subscription",
+        entity_id=payload.order_id,
+        after_data={"plan": payload.plan_name, "price_usd": payload.price_usd, "encf": ecf_data.get("encf") if ecf_data else None},
+        severity="INFO",
+    )
     db.commit()
 
     return {
@@ -257,6 +280,7 @@ def verify_and_activate_subscription(payload: PayPalVerifySubscription, db: Sess
 
 @router.post("/cancel-subscription")
 def cancel_subscription(
+    request: Request,
     context: str = Query("resident"),
     user_id: str = Query(None),
     payload: Optional[PayPalCancelSubscription] = None,
@@ -352,6 +376,18 @@ def cancel_subscription(
             db.add(new_inv)
             invoice_res = ecf_data
 
+        record_audit(
+            db=db,
+            module="SUSCRIPCION",
+            action="SUBSCRIPTION_CANCELLED",
+            summary=f"Suscripción {effective_context} cancelada ({effective_user_id or 'admin'}). e-CF R34: {invoice_res.get('encf') if invoice_res else 'N/A'}",
+            request=request,
+            entity_type="Subscription",
+            entity_id=sub.id if sub else effective_context,
+            before_data={"status": "active"},
+            after_data={"status": "cancelled", "r34_encf": invoice_res.get("encf") if invoice_res else None},
+            severity="WARNING",
+        )
         db.commit()
         return {
             "success": True,

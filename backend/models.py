@@ -26,6 +26,12 @@ class User(Base):
     notify_email = Column(Boolean, default=True)
     notify_whatsapp = Column(Boolean, default=True)
     subscription_exempt = Column(Boolean, default=False)
+    # Autenticación en Dos Factores (2FA)
+    two_factor_enabled = Column(Boolean, default=False)
+    two_factor_method = Column(String(20), default="totp")  # 'totp', 'email'
+    two_factor_secret = Column(String(64), nullable=True)
+    two_factor_backup_codes = Column(Text, nullable=True)  # JSON con hashes SHA-256
+    two_factor_confirmed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
 class Unit(Base):
@@ -182,4 +188,52 @@ class ElectronicInvoice(Base):
     legal_framework = Column(String(150), default="Ley 32-23 de Facturación Electrónica de la República Dominicana")
     issued_at = Column(DateTime, default=datetime.datetime.utcnow)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class TwoFactorChallenge(Base):
+    """
+    Reto temporal de verificación en dos pasos (2FA) durante el inicio de sesión.
+    """
+    __tablename__ = "two_factor_challenges"
+
+    id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(50), index=True, nullable=False)
+    user_email = Column(String(120), nullable=False)
+    user_role = Column(String(30), nullable=False)
+    method = Column(String(20), nullable=False)  # 'totp' o 'email'
+    email_code_hash = Column(String(128), nullable=True)
+    attempts = Column(Integer, default=0)
+    max_attempts = Column(Integer, default=5)
+    used = Column(Boolean, default=False)
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class AuditLog(Base):
+    """
+    Bitácora Maestra Inmutable de Trazabilidad del Sistema (Exclusivo Administración).
+    Registra quién, qué, cuándo, desde dónde y los datos antes/después con encadenamiento SHA-256.
+    """
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_uid = Column(String(40), unique=True, index=True, nullable=False)
+    timestamp_utc = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+    timestamp_local = Column(String(40), nullable=False)
+    actor_id = Column(String(60), index=True, nullable=True)
+    actor_name = Column(String(120), nullable=False, default="Sistema")
+    actor_email = Column(String(120), index=True, nullable=True)
+    actor_role = Column(String(30), index=True, nullable=False, default="system")
+    module = Column(String(40), index=True, nullable=False)
+    action = Column(String(50), index=True, nullable=False)
+    entity_type = Column(String(50), nullable=True)
+    entity_id = Column(String(80), nullable=True)
+    summary = Column(String(300), nullable=False)
+    before_data = Column(Text, nullable=True)
+    after_data = Column(Text, nullable=True)
+    ip_address = Column(String(64), nullable=True)
+    user_agent = Column(String(255), nullable=True)
+    severity = Column(String(20), default="INFO", index=True)  # INFO, WARNING, CRITICAL
+    prev_hash = Column(String(64), nullable=True)
+    integrity_hash = Column(String(64), nullable=False)
 

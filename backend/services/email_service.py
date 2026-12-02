@@ -735,6 +735,75 @@ def send_visit_received_email_to_visitor(
     }
 
 
+def send_2fa_code_email(
+    recipient_name: str,
+    recipient_email: str,
+    otp_code: str,
+    purpose: str = "login"
+) -> dict:
+    """
+    Envía un código OTP de verificación en dos pasos (2FA) por correo electrónico.
+    """
+    action_text = "iniciar sesión en tu cuenta" if purpose == "login" else "confirmar la activación de 2FA"
+    subject = f"🔐 Tu código de verificación 2FA ({otp_code}) · Jardines del Cerro IV"
+
+    html_content = f"""
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8">
+      <style>
+        body {{ font-family: 'Segoe UI', Arial, sans-serif; background: #F5F2EC; margin: 0; padding: 20px; color: #1C2522; }}
+        .container {{ max-width: 560px; margin: 0 auto; background: #FFFFFF; border-radius: 14px; overflow: hidden; border: 1px solid #E2D9C8; }}
+        .header {{ background: #1B3B36; padding: 24px 28px; color: #FFFFFF; text-align: center; }}
+        .header h2 {{ margin: 0; font-size: 20px; letter-spacing: 0.3px; }}
+        .content {{ padding: 28px; }}
+        .otp-box {{ background: #FBF9F5; border: 2px dashed #C9A770; border-radius: 12px; padding: 20px; text-align: center; margin: 20px 0; }}
+        .otp-code {{ font-family: 'Consolas', monospace; font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #1B3B36; }}
+        .footer {{ background: #F9FAFB; padding: 16px 24px; font-size: 12px; color: #6B7280; text-align: center; border-top: 1px solid #E5E7EB; }}
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h2>🔐 Verificación en Dos Pasos (2FA)</h2>
+        </div>
+        <div class="content">
+          <p>Hola <strong>{recipient_name}</strong>,</p>
+          <p>Has solicitado un código temporal de seguridad para <strong>{action_text}</strong> en la plataforma de la <strong>Torre Residencial Jardines del Cerro IV</strong>:</p>
+          <div class="otp-box">
+            <div style="font-size: 12px; color: #6B7280; text-transform: uppercase; font-weight: 700; margin-bottom: 8px;">Código de Verificación (Válido por 5 minutos)</div>
+            <div class="otp-code">{otp_code}</div>
+          </div>
+          <p style="font-size: 13px; color: #4B5563;">
+            Por seguridad, nunca compartas este código con terceros. Si no intentaste acceder a tu cuenta, cambia tu contraseña de inmediato desde tu perfil.
+          </p>
+        </div>
+        <div class="footer">
+          Torre Residencial Jardines del Cerro IV &copy; 2026 · Seguridad de Acceso Multi-Factor
+        </div>
+      </div>
+    </body>
+    </html>
+    """
+
+    plain_text = (
+        f"TORRE RESIDENCIAL JARDINES DEL CERRO IV - VERIFICACIÓN 2FA\n\n"
+        f"Hola {recipient_name},\n"
+        f"Tu código temporal para {action_text} es: {otp_code}\n"
+        f"Este código expira en 5 minutos. No lo compartas con nadie."
+    )
+
+    sent_real, error_msg = dispatch_email(recipient_email, subject, html_content, plain_text)
+    return {
+        "success": True,
+        "sent_real_smtp": sent_real,
+        "recipient": recipient_email,
+        "error": error_msg,
+    }
+
+
+
 def send_visit_confirmed_email(
     visitor_name: str,
     visitor_email: str,
@@ -871,6 +940,75 @@ def send_visit_confirmed_email(
         "visit_id": visit_id,
         "error": error_msg
     }
+
+
+def send_2fa_code_email(
+    recipient_name: str,
+    recipient_email: str,
+    otp_code: str,
+    purpose: str = "login"
+) -> dict:
+    """
+    Envía un código OTP de verificación en dos pasos (2FA) por correo electrónico.
+    """
+    action_text = "iniciar sesión en tu cuenta" if purpose == "login" else "confirmar la activación de 2FA"
+    subject = f"🔐 Tu código de verificación 2FA ({otp_code}) · Jardines del Cerro IV"
+
+    html_content = f"""
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8">
+      <style>
+        body {{ font-family: 'Segoe UI', Arial, sans-serif; background: #F5F2EC; margin: 0; padding: 20px; color: #1C2522; }}
+        .container {{ max-width: 560px; margin: 0 auto; background: #FFFFFF; border-radius: 14px; overflow: hidden; border: 1px solid #E2D9C8; }}
+        .header {{ background: #1B3B36; padding: 24px 28px; color: #FFFFFF; text-align: center; }}
+        .header h2 {{ margin: 0; font-size: 20px; letter-spacing: 0.3px; }}
+        .content {{ padding: 28px; }}
+        .otp-box {{ background: #FBF9F5; border: 2px dashed #C9A770; border-radius: 12px; padding: 20px; text-align: center; margin: 20px 0; }}
+        .otp-code {{ font-family: 'Consolas', monospace; font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #1B3B36; }}
+        .footer {{ background: #F9FAFB; padding: 16px 24px; font-size: 12px; color: #6B7280; text-align: center; border-top: 1px solid #E5E7EB; }}
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h2>🔐 Verificación en Dos Pasos (2FA)</h2>
+        </div>
+        <div class="content">
+          <p>Hola <strong>{recipient_name}</strong>,</p>
+          <p>Has solicitado un código temporal de seguridad para <strong>{action_text}</strong> en la plataforma de la <strong>Torre Residencial Jardines del Cerro IV</strong>:</p>
+          <div class="otp-box">
+            <div style="font-size: 12px; color: #6B7280; text-transform: uppercase; font-weight: 700; margin-bottom: 8px;">Código de Verificación (Válido por 5 minutos)</div>
+            <div class="otp-code">{otp_code}</div>
+          </div>
+          <p style="font-size: 13px; color: #4B5563;">
+            Por seguridad, nunca compartas este código con terceros. Si no intentaste acceder a tu cuenta, cambia tu contraseña de inmediato desde tu perfil.
+          </p>
+        </div>
+        <div class="footer">
+          Torre Residencial Jardines del Cerro IV &copy; 2026 · Seguridad de Acceso Multi-Factor
+        </div>
+      </div>
+    </body>
+    </html>
+    """
+
+    plain_text = (
+        f"TORRE RESIDENCIAL JARDINES DEL CERRO IV - VERIFICACIÓN 2FA\n\n"
+        f"Hola {recipient_name},\n"
+        f"Tu código temporal para {action_text} es: {otp_code}\n"
+        f"Este código expira en 5 minutos. No lo compartas con nadie."
+    )
+
+    sent_real, error_msg = dispatch_email(recipient_email, subject, html_content, plain_text)
+    return {
+        "success": True,
+        "sent_real_smtp": sent_real,
+        "recipient": recipient_email,
+        "error": error_msg,
+    }
+
 
 
 def send_visit_confirmed_admin_email(
@@ -1118,5 +1256,74 @@ def send_visit_reminder_email(
         "visit_id": visit_id,
         "error": error_msg
     }
+
+
+def send_2fa_code_email(
+    recipient_name: str,
+    recipient_email: str,
+    otp_code: str,
+    purpose: str = "login"
+) -> dict:
+    """
+    Envía un código OTP de verificación en dos pasos (2FA) por correo electrónico.
+    """
+    action_text = "iniciar sesión en tu cuenta" if purpose == "login" else "confirmar la activación de 2FA"
+    subject = f"🔐 Tu código de verificación 2FA ({otp_code}) · Jardines del Cerro IV"
+
+    html_content = f"""
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8">
+      <style>
+        body {{ font-family: 'Segoe UI', Arial, sans-serif; background: #F5F2EC; margin: 0; padding: 20px; color: #1C2522; }}
+        .container {{ max-width: 560px; margin: 0 auto; background: #FFFFFF; border-radius: 14px; overflow: hidden; border: 1px solid #E2D9C8; }}
+        .header {{ background: #1B3B36; padding: 24px 28px; color: #FFFFFF; text-align: center; }}
+        .header h2 {{ margin: 0; font-size: 20px; letter-spacing: 0.3px; }}
+        .content {{ padding: 28px; }}
+        .otp-box {{ background: #FBF9F5; border: 2px dashed #C9A770; border-radius: 12px; padding: 20px; text-align: center; margin: 20px 0; }}
+        .otp-code {{ font-family: 'Consolas', monospace; font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #1B3B36; }}
+        .footer {{ background: #F9FAFB; padding: 16px 24px; font-size: 12px; color: #6B7280; text-align: center; border-top: 1px solid #E5E7EB; }}
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h2>🔐 Verificación en Dos Pasos (2FA)</h2>
+        </div>
+        <div class="content">
+          <p>Hola <strong>{recipient_name}</strong>,</p>
+          <p>Has solicitado un código temporal de seguridad para <strong>{action_text}</strong> en la plataforma de la <strong>Torre Residencial Jardines del Cerro IV</strong>:</p>
+          <div class="otp-box">
+            <div style="font-size: 12px; color: #6B7280; text-transform: uppercase; font-weight: 700; margin-bottom: 8px;">Código de Verificación (Válido por 5 minutos)</div>
+            <div class="otp-code">{otp_code}</div>
+          </div>
+          <p style="font-size: 13px; color: #4B5563;">
+            Por seguridad, nunca compartas este código con terceros. Si no intentaste acceder a tu cuenta, cambia tu contraseña de inmediato desde tu perfil.
+          </p>
+        </div>
+        <div class="footer">
+          Torre Residencial Jardines del Cerro IV &copy; 2026 · Seguridad de Acceso Multi-Factor
+        </div>
+      </div>
+    </body>
+    </html>
+    """
+
+    plain_text = (
+        f"TORRE RESIDENCIAL JARDINES DEL CERRO IV - VERIFICACIÓN 2FA\n\n"
+        f"Hola {recipient_name},\n"
+        f"Tu código temporal para {action_text} es: {otp_code}\n"
+        f"Este código expira en 5 minutos. No lo compartas con nadie."
+    )
+
+    sent_real, error_msg = dispatch_email(recipient_email, subject, html_content, plain_text)
+    return {
+        "success": True,
+        "sent_real_smtp": sent_real,
+        "recipient": recipient_email,
+        "error": error_msg,
+    }
+
 
 

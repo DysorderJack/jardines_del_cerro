@@ -2,12 +2,13 @@ import random
 import datetime
 import logging
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from database import get_db
 from models import Visit, ActivityLog
 from schemas import VisitCreate, VisitResponse, VisitUpdateStatus
+from services.audit_service import record_audit
 from services.email_service import (
     send_visit_notification_email,
     send_visit_received_email_to_visitor,
@@ -29,7 +30,7 @@ def get_all_visits(db: Session = Depends(get_db)):
     return visits
 
 @router.post("")
-def create_visit(data: VisitCreate, db: Session = Depends(get_db)):
+def create_visit(data: VisitCreate, request: Request, db: Session = Depends(get_db)):
     """
     Registra una nueva cita agendada por un visitante o prospecto desde el sitio web,
     almacena todos los datos en la base de datos administrativa y despacha automáticamente:
@@ -91,6 +92,17 @@ def create_visit(data: VisitCreate, db: Session = Depends(get_db)):
         activity_type="visit"
     )
     db.add(activity)
+    record_audit(
+        db=db,
+        module="VISITAS",
+        action="VISIT_CREATED",
+        summary=f"Cita {visit_id} agendada por {data.visitor} para {data.unit} ({data.date} {data.time})",
+        request=request,
+        entity_type="Visit",
+        entity_id=visit_id,
+        after_data={"visitor": data.visitor, "unit": data.unit, "date": data.date, "time": data.time},
+        severity="INFO",
+    )
 
     db.commit()
     db.refresh(new_visit)
@@ -119,7 +131,7 @@ def create_visit(data: VisitCreate, db: Session = Depends(get_db)):
     }
 
 @router.post("/{visit_id}/confirm")
-def confirm_visit(visit_id: str, db: Session = Depends(get_db)):
+def confirm_visit(visit_id: str, request: Request, db: Session = Depends(get_db)):
     """
     Confirma una cita agendada:
     1. Actualiza el estado a 'Confirmada' y registra fecha de confirmación.
@@ -167,6 +179,18 @@ def confirm_visit(visit_id: str, db: Session = Depends(get_db)):
         activity_type="visit"
     )
     db.add(activity)
+    record_audit(
+        db=db,
+        module="VISITAS",
+        action="VISIT_CONFIRMED",
+        summary=f"Cita {visit_id} confirmada para {visit.visitor} ({visit.unit})",
+        request=request,
+        entity_type="Visit",
+        entity_id=visit_id,
+        before_data={"status": "Pendiente"},
+        after_data={"status": "Confirmada"},
+        severity="INFO",
+    )
 
     db.commit()
     db.refresh(visit)

@@ -18,16 +18,32 @@ def seed_database_if_empty(db: Session):
         User(
             id="usr-admin",
             document_id="034-0000001-0",
-            name="Administración Jardines del Cerro IV",
+            name="Super Administrador (Desarrollador)",
             email="admin@jardinesdelcerro.do",
             phone="(809) 555-0100",
-            role="admin",
-            role_label="Administrador Condominal",
+            role="superadmin",
+            role_label="Super Administrador (Desarrollador)",
             unit="Admin",
             aliquot="100.0%",
             password_hash="admin123",
             status="approved",
-            avatar="AD"
+            avatar="SA",
+            subscription_exempt=True
+        ),
+        User(
+            id="usr-admin-gerencia",
+            document_id="034-0009999-1",
+            name="Lic. Fernando Morales (Gerencia)",
+            email="gerencia@jardinesdelcerro.do",
+            phone="(809) 555-0188",
+            role="admin",
+            role_label="Administrador Condominal Regular",
+            unit="Admin",
+            aliquot="0.00%",
+            password_hash="admin123",
+            status="approved",
+            avatar="FM",
+            subscription_exempt=False
         ),
         User(
             id="usr-301",

@@ -29,6 +29,8 @@ class UserResponse(BaseModel):
     notify_whatsapp: Optional[bool] = True
     subscription_exempt: Optional[bool] = False
     is_superadmin: Optional[bool] = False
+    two_factor_enabled: Optional[bool] = False
+    two_factor_method: Optional[str] = "totp"
 
 # Unit Schemas
 class UnitCreate(BaseModel):
@@ -191,6 +193,32 @@ class AdminCancelSubscriptionRequest(BaseModel):
     reason: Optional[str] = "Cancelación voluntaria de suscripción y rescisión de licencia SaaS"
     modified_encf: Optional[str] = None
     price_usd: Optional[float] = 24.99
+
+
+# 2FA Schemas
+class TwoFactorVerifyLoginRequest(BaseModel):
+    challenge_token: str
+    code: str
+    is_backup_code: Optional[bool] = False
+
+
+class TwoFactorResendRequest(BaseModel):
+    challenge_token: str
+
+
+class TwoFactorSetupRequest(BaseModel):
+    method: str = "totp"  # 'totp' o 'email'
+
+
+class TwoFactorEnableRequest(BaseModel):
+    method: str = "totp"  # 'totp' o 'email'
+    code: str
+    secret: Optional[str] = None
+
+
+class TwoFactorDisableRequest(BaseModel):
+    current_password: str
+    code: Optional[str] = None
 
 
 

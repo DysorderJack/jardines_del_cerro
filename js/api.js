@@ -23,6 +23,7 @@ class ApiClient {
     }
 
     this.isBackendOnline = false;
+    this.authToken = localStorage.getItem('jc_auth_token_v1') || '';
     this.checkConnection();
 
     // Reintentar conexión automáticamente en segundo plano si el backend está despertando
@@ -86,6 +87,27 @@ class ApiClient {
     return false;
   }
 
+  setAuthToken(token) {
+    this.authToken = token || '';
+    if (this.authToken) {
+      localStorage.setItem('jc_auth_token_v1', this.authToken);
+    } else {
+      localStorage.removeItem('jc_auth_token_v1');
+    }
+  }
+
+  clearAuthToken() {
+    this.setAuthToken('');
+  }
+
+  getAuthHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (this.authToken) {
+      headers['Authorization'] = `Bearer ${this.authToken}`;
+    }
+    return headers;
+  }
+
   // Autenticación
   async login(documentId, password = '1234') {
     if (!this.isBackendOnline) return null;
@@ -95,11 +117,189 @@ class ApiClient {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ document_id: documentId, password })
       });
-      return await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (data && data.token) {
+        this.setAuthToken(data.token);
+      }
+      data._httpStatus = res.status;
+      return data;
     } catch (e) {
       console.warn('Fallo en login de API:', e);
       return null;
     }
+  }
+
+  // =========================================================================
+  // Autenticación en Dos Factores (2FA) - Todos los Usuarios
+  // =========================================================================
+
+  async verify2FA(challengeToken, code, isBackupCode = false) {
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/2fa/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challenge_token: challengeToken,
+          code: (code || '').trim(),
+          is_backup_code: Boolean(isBackupCode)
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, detail: data.detail || 'Código 2FA inválido', _httpStatus: res.status };
+      }
+      if (data && data.token) {
+        this.setAuthToken(data.token);
+      }
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async resend2FAEmail(challengeToken) {
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/2fa/resend-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challenge_token: challengeToken })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, detail: data.detail || 'No se pudo reenviar el código' };
+      }
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async get2FAStatus(identifier) {
+    if (!this.isBackendOnline) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/2fa/status/${encodeURIComponent(identifier)}`, {
+        headers: this.getAuthHeaders()
+      });
+      if (res.ok) return await res.json();
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async setup2FA(identifier, method = 'totp') {
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/2fa/setup/${encodeURIComponent(identifier)}`, {
+        method: 'POST',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ method })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, detail: data.detail || 'Error al iniciar configuración 2FA' };
+      }
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async enable2FA(identifier, method, code, secret = null) {
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/2fa/enable/${encodeURIComponent(identifier)}`, {
+        method: 'POST',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ method, code: (code || '').trim(), secret })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, detail: data.detail || 'Código inválido para activar 2FA' };
+      }
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async disable2FA(identifier, currentPassword, code = null) {
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/2fa/disable/${encodeURIComponent(identifier)}`, {
+        method: 'POST',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ current_password: currentPassword, code: code ? code.trim() : null })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, detail: data.detail || 'No se pudo desactivar 2FA' };
+      }
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  // =========================================================================
+  // Trazabilidad & Auditoría del Sistema (Exclusivo Administración)
+  // =========================================================================
+
+  async getAuditLogs(params = {}) {
+    if (!this.isBackendOnline) return null;
+    try {
+      const qs = new URLSearchParams();
+      if (params.module && params.module !== 'ALL') qs.set('module', params.module);
+      if (params.severity && params.severity !== 'ALL') qs.set('severity', params.severity);
+      if (params.search) qs.set('search', params.search);
+      if (params.date_from) qs.set('date_from', params.date_from);
+      if (params.date_to) qs.set('date_to', params.date_to);
+      if (params.limit) qs.set('limit', String(params.limit));
+      const res = await fetch(`${this.baseUrl}/admin/audit-logs?${qs.toString()}`, {
+        headers: this.getAuthHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, detail: data.detail || 'Acceso denegado a trazabilidad', _httpStatus: res.status };
+      }
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async getAuditStats() {
+    if (!this.isBackendOnline) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/admin/audit-logs/stats`, {
+        headers: this.getAuthHeaders()
+      });
+      if (res.ok) return await res.json();
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async downloadAuditLogsCsv(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.module && params.module !== 'ALL') qs.set('module', params.module);
+    if (params.severity && params.severity !== 'ALL') qs.set('severity', params.severity);
+    if (params.search) qs.set('search', params.search);
+    if (params.date_from) qs.set('date_from', params.date_from);
+    if (params.date_to) qs.set('date_to', params.date_to);
+    const res = await fetch(`${this.baseUrl}/admin/audit-logs/export?${qs.toString()}`, {
+      headers: this.getAuthHeaders()
+    });
+    if (!res.ok) {
+      throw new Error('No autorizado o error al exportar trazabilidad.');
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Trazabilidad_Jardines_del_Cerro_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
   }
 
   // Registro con archivo de contrato notariado

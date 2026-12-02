@@ -10,8 +10,9 @@ from database import engine, Base, SessionLocal
 from seed_data import seed_database_if_empty
 
 # Routers
-from routes.auth_routes import router as auth_router
+from routes.auth_routes import router as auth_router, ensure_default_admin_record
 from routes.admin_routes import router as admin_router
+from routes.audit_routes import router as audit_router
 from routes.payments_routes import router as payments_router
 from routes.paypal_routes import router as paypal_router
 from routes.ai_routes import router as ai_router
@@ -104,12 +105,43 @@ def on_startup():
                     conn.commit()
                 except Exception:
                     pass
+            for col, col_type in [
+                ("two_factor_enabled", "BOOLEAN DEFAULT 0"),
+                ("two_factor_method", "VARCHAR(20) DEFAULT 'totp'"),
+                ("two_factor_secret", "VARCHAR(64)"),
+                ("two_factor_backup_codes", "TEXT"),
+                ("two_factor_confirmed_at", "DATETIME"),
+            ]:
+                try:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {col_type}"))
+                    conn.commit()
+                except Exception:
+                    pass
     except Exception:
         pass
 
     db = SessionLocal()
     try:
         seed_database_if_empty(db)
+        # Asegurar cuentas de administración en bases existentes para persistir 2FA y trazabilidad
+        ensure_default_admin_record(db, "admin@jardinesdelcerro.do")
+        ensure_default_admin_record(db, "gerencia@jardinesdelcerro.do")
+
+        # Inicializar registros base de trazabilidad si la bitácora está vacía
+        from models import AuditLog
+        from services.audit_service import record_audit
+        if db.query(AuditLog).first() is None:
+            record_audit(
+                db=db,
+                module="SYSTEM",
+                action="SYSTEM_BOOT",
+                summary="Inicialización del Módulo Maestro de Trazabilidad e Integridad SHA-256",
+                actor={"id": "system", "name": "Kernel de Sistema", "email": "system@jardinesdelcerro.do", "role": "superadmin"},
+                entity_type="System",
+                entity_id="JDC-IV-V2",
+                severity="INFO",
+                commit=True,
+            )
     finally:
         db.close()
 
@@ -127,6 +159,7 @@ app.mount("/docs", StaticFiles(directory=DOCS_DIR), name="docs")
 # 6. Registrar Routers de la API
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(audit_router)
 app.include_router(payments_router)
 app.include_router(paypal_router)
 app.include_router(ecf_router)

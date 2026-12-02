@@ -1,12 +1,13 @@
 import random
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from database import get_db
 from models import Payment, User, ElectronicInvoice
 from schemas import PaymentCreate
 from services.dgii_service import DGIIService
 from services.ecf_service import ECFService
+from services.audit_service import record_audit
 
 router = APIRouter(prefix="/api/payments", tags=["Pagos & Comprobantes Fiscales NCF"])
 
@@ -34,7 +35,7 @@ def get_payment_history(unit: str = None, db: Session = Depends(get_db)):
     ]
 
 @router.post("/pay")
-def process_payment(payload: PaymentCreate, db: Session = Depends(get_db)):
+def process_payment(payload: PaymentCreate, request: Request, db: Session = Depends(get_db)):
     """
     Procesa el pago de cuota de mantenimiento y emite una Factura de Consumo Electrónica (e-CF Tipo E32)
     directamente conectada a la plataforma IMECF y validada ante la DGII bajo la Ley 32-23.
@@ -110,6 +111,17 @@ def process_payment(payload: PaymentCreate, db: Session = Depends(get_db)):
         )
         db.add(inv_record)
 
+    record_audit(
+        db=db,
+        module="PAGOS",
+        action="PAYMENT_PROCESSED",
+        summary=f"Pago {payment_id} procesado para Unidad {payload.unit} ({payload.period}) · NCF {ncf_code}",
+        request=request,
+        entity_type="Payment",
+        entity_id=payment_id,
+        after_data={"unit": payload.unit, "amount": payload.amount, "ncf": ncf_code, "method": payload.method},
+        severity="INFO",
+    )
     db.commit()
 
     return {

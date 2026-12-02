@@ -1,6 +1,7 @@
 import os
+import re
 import datetime
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from database import get_db
@@ -8,6 +9,7 @@ from models import User, Unit, RegistrationRequest, Payment, ActivityLog, Subscr
 from schemas import RegistrationDecision, UnitCreate, UnitUpdateStatus, AdminCreate, AdminUpdate
 from config import UPLOAD_DIR
 from services.email_service import send_registration_decision_email
+from services.audit_service import record_audit
 
 router = APIRouter(prefix="/api/admin", tags=["Administración Condominal"])
 
@@ -62,7 +64,7 @@ def get_requests(db: Session = Depends(get_db)):
     ]
 
 @router.post("/requests/{req_id}/decision")
-def request_decision(req_id: str, decision: RegistrationDecision, db: Session = Depends(get_db)):
+def request_decision(req_id: str, decision: RegistrationDecision, request: Request, db: Session = Depends(get_db)):
     """
     Aprueba o rechaza una solicitud tras auditar el contrato notariado (Punto 16.4).
     """
@@ -109,6 +111,18 @@ def request_decision(req_id: str, decision: RegistrationDecision, db: Session = 
                 time="Hace un momento",
                 activity_type="user"
             ))
+            record_audit(
+                db=db,
+                module="SOLICITUDES",
+                action="APPROVE_REQUEST",
+                summary=f"Solicitud {req_id} aprobada para {applicant_name} (Unidad {unit_str})",
+                request=request,
+                entity_type="RegistrationRequest",
+                entity_id=req_id,
+                before_data={"status": "pending"},
+                after_data={"status": "approved", "unit": unit_str, "applicant": applicant_name},
+                severity="INFO",
+            )
             db.commit()
         else:
             # Si no hay req en DB pero sí recipient_email
@@ -141,6 +155,18 @@ def request_decision(req_id: str, decision: RegistrationDecision, db: Session = 
             ).first()
             if user:
                 user.status = "rejected"
+            record_audit(
+                db=db,
+                module="SOLICITUDES",
+                action="REJECT_REQUEST",
+                summary=f"Solicitud {req_id} rechazada para {applicant_name} (Unidad {unit_str})",
+                request=request,
+                entity_type="RegistrationRequest",
+                entity_id=req_id,
+                before_data={"status": "pending"},
+                after_data={"status": "rejected"},
+                severity="WARNING",
+            )
             db.commit()
 
         # Enviar notificación oficial por correo electrónico
@@ -215,7 +241,7 @@ def get_residents(db: Session = Depends(get_db)):
     ]
 
 @router.post("/units")
-def create_unit(unit_in: UnitCreate, db: Session = Depends(get_db)):
+def create_unit(unit_in: UnitCreate, request: Request, db: Session = Depends(get_db)):
     """Agrega una nueva unidad al inventario del condominio."""
     existing = db.query(Unit).filter(Unit.number == unit_in.number).first()
     if existing:
@@ -236,18 +262,42 @@ def create_unit(unit_in: UnitCreate, db: Session = Depends(get_db)):
         image=unit_in.image or "img/photo-1564078516393-cf04bd966897_w800_h600.jpg"
     )
     db.add(new_unit)
+    record_audit(
+        db=db,
+        module="UNIDADES",
+        action="UNIT_CREATED",
+        summary=f"Unidad {unit_in.number} ({new_unit.type_name}) agregada al inventario",
+        request=request,
+        entity_type="Unit",
+        entity_id=new_unit.id,
+        after_data={"number": unit_in.number, "sqm": unit_in.sqm, "status": unit_in.status},
+        severity="INFO",
+    )
     db.commit()
     return {"success": True, "unit": unit_in.number}
 
 @router.put("/units/{unit_id}/status")
-def update_unit_status(unit_id: str, payload: UnitUpdateStatus, db: Session = Depends(get_db)):
+def update_unit_status(unit_id: str, payload: UnitUpdateStatus, request: Request, db: Session = Depends(get_db)):
     """Actualiza el estado de una unidad (disponible / reservado / ocupado)."""
     unit = db.query(Unit).filter(Unit.id == unit_id).first()
     if not unit:
         raise HTTPException(status_code=404, detail="Unidad no encontrada.")
 
+    prev_status = unit.status
     unit.status = payload.status
     unit.status_label = "Disponible" if payload.status == "available" else ("Reservado" if payload.status == "reserved" else "Ocupado")
+    record_audit(
+        db=db,
+        module="UNIDADES",
+        action="UNIT_STATUS_UPDATED",
+        summary=f"Estado de Unidad {unit.number} cambiado: {prev_status} -> {unit.status}",
+        request=request,
+        entity_type="Unit",
+        entity_id=unit.id,
+        before_data={"status": prev_status},
+        after_data={"status": unit.status},
+        severity="INFO",
+    )
     db.commit()
     return {"success": True, "status": unit.status, "statusLabel": unit.status_label}
 
@@ -277,7 +327,7 @@ def delete_registration_request(req_id: str, db: Session = Depends(get_db)):
     return {"success": True, "message": f"Solicitud {req_id} removida."}
 
 @router.delete("/residents/{identifier}")
-def delete_resident(identifier: str, db: Session = Depends(get_db)):
+def delete_resident(identifier: str, request: Request, db: Session = Depends(get_db)):
     """
     Desvincula y elimina a un residente/inquilino (cuando deja el condominio o para depurar usuarios de prueba).
     Libera la unidad residencial dejándola como 'Disponible'.
@@ -332,6 +382,18 @@ def delete_resident(identifier: str, db: Session = Depends(get_db)):
         time="Hace un momento",
         activity_type="user"
     ))
+    record_audit(
+        db=db,
+        module="RESIDENTES",
+        action="RESIDENT_REMOVED",
+        summary=f"Residente desvinculado: {user_label} (Unidad {clean_id} liberada)",
+        request=request,
+        entity_type="User",
+        entity_id=clean_id,
+        before_data={"residents": names, "unit": clean_id},
+        after_data={"unit_status": "available"},
+        severity="WARNING",
+    )
     db.commit()
 
     return {
@@ -341,7 +403,7 @@ def delete_resident(identifier: str, db: Session = Depends(get_db)):
     }
 
 @router.post("/create-admin")
-def create_admin(payload: AdminCreate, db: Session = Depends(get_db)):
+def create_admin(payload: AdminCreate, request: Request, db: Session = Depends(get_db)):
     """
     Registra un nuevo usuario con rol de Administrador.
     Permite a la administración crear nuevos administradores de forma segura.
@@ -381,6 +443,17 @@ def create_admin(payload: AdminCreate, db: Session = Depends(get_db)):
         time="Hace un momento",
         activity_type="user"
     ))
+    record_audit(
+        db=db,
+        module="ADMINS",
+        action="ADMIN_CREATED",
+        summary=f"Nuevo administrador creado: {payload.name.strip()} ({clean_email})",
+        request=request,
+        entity_type="User",
+        entity_id=admin_id,
+        after_data={"email": clean_email, "subscription_exempt": bool(payload.subscription_exempt)},
+        severity="CRITICAL",
+    )
     db.commit()
     db.refresh(new_admin)
 
@@ -526,7 +599,7 @@ def update_administrator(admin_id: str, payload: AdminUpdate, db: Session = Depe
     }
 
 @router.delete("/administrators/{admin_id}")
-def delete_administrator(admin_id: str, db: Session = Depends(get_db)):
+def delete_administrator(admin_id: str, request: Request, db: Session = Depends(get_db)):
     """
     Elimina un administrador (protegiendo permanentemente la cuenta del Super Administrador).
     """
@@ -540,7 +613,19 @@ def delete_administrator(admin_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="⛔ Acción bloqueada: No se puede eliminar al Super Administrador maestro del sistema.")
 
     admin_name = user.name
+    admin_email = user.email
     db.delete(user)
+    record_audit(
+        db=db,
+        module="ADMINS",
+        action="ADMIN_DELETED",
+        summary=f"Administrador eliminado: {admin_name} ({admin_email})",
+        request=request,
+        entity_type="User",
+        entity_id=admin_id,
+        before_data={"name": admin_name, "email": admin_email},
+        severity="CRITICAL",
+    )
     db.commit()
 
     return {

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
@@ -7,6 +7,7 @@ from database import get_db
 from models import ElectronicInvoice, Subscription, User, Payment
 from schemas import TenantEmitE32Request, AdminCancelSubscriptionRequest
 from services.ecf_service import ECFService
+from services.audit_service import record_audit
 
 router = APIRouter(prefix="/api/ecf", tags=["Facturación Electrónica DGII (e-CF Ley 32-23)"])
 
@@ -452,6 +453,7 @@ def list_tenant_payments(
 @router.post("/emit-e32")
 def emit_tenant_e32_invoice(
     payload: TenantEmitE32Request,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """
@@ -511,6 +513,17 @@ def emit_tenant_e32_invoice(
         date=ECFService.get_dominican_now().strftime("%d/%m/%Y")
     )
     db.add(new_payment)
+    record_audit(
+        db=db,
+        module="ECF_DGII",
+        action="EMIT_ECF_E32",
+        summary=f"Factura Electrónica e-CF E32 emitida ({ecf_data['encf']}) para {payload.tenant_name} · Unidad {payload.unit}",
+        request=request,
+        entity_type="ElectronicInvoice",
+        entity_id=ecf_data["encf"],
+        after_data={"encf": ecf_data["encf"], "unit": payload.unit, "amount_dop": new_inv.total_dop},
+        severity="INFO",
+    )
     db.commit()
 
     return {
@@ -535,6 +548,7 @@ def emit_tenant_e32_invoice(
 @router.post("/emit-e34")
 def emit_e34_cancellation_invoice(
     payload: AdminCancelSubscriptionRequest,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """
@@ -627,6 +641,18 @@ def emit_e34_cancellation_invoice(
     if sub:
         sub.status = "cancelled"
 
+    record_audit(
+        db=db,
+        module="ECF_DGII",
+        action="EMIT_ECF_R34",
+        summary=f"Nota de Crédito Electrónica R34 emitida ({new_inv.encf}) anulando {modified_encf} para {user_email}",
+        request=request,
+        entity_type="ElectronicInvoice",
+        entity_id=new_inv.encf,
+        before_data={"modified_encf": modified_encf},
+        after_data={"r34_encf": new_inv.encf, "total_dop": new_inv.total_dop},
+        severity="WARNING",
+    )
     db.commit()
 
     inv_dict = {
