@@ -20,3 +20,7 @@ venv/
 backend/uploads/*
 !backend/uploads/.gitkeep
 
+# Backups SQL temporales
+backend/backups/*
+!backend/backups/.gitkeep
+

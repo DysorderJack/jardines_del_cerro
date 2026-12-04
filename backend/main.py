@@ -13,6 +13,7 @@ from seed_data import seed_database_if_empty
 from routes.auth_routes import router as auth_router, ensure_default_admin_record
 from routes.admin_routes import router as admin_router
 from routes.audit_routes import router as audit_router
+from routes.backup_routes import router as backup_router
 from routes.payments_routes import router as payments_router
 from routes.paypal_routes import router as paypal_router
 from routes.ai_routes import router as ai_router
@@ -166,6 +167,7 @@ app.mount("/docs", StaticFiles(directory=DOCS_DIR), name="docs")
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(audit_router)
+app.include_router(backup_router)
 app.include_router(payments_router)
 app.include_router(paypal_router)
 app.include_router(ecf_router)

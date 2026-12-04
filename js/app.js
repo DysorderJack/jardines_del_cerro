@@ -4387,6 +4387,10 @@ class JardinesApp {
     if (tabName === 'trazabilidad') {
       this.loadAdminAuditLogs();
     }
+
+    if (tabName === 'backups') {
+      this.loadAdminBackups();
+    }
   }
 
   renderAdminTabContent() {
@@ -4425,6 +4429,12 @@ class JardinesApp {
     // Pestaña Exclusiva Administración: Trazabilidad & Auditoría
     if (this.activeAdminTab === 'trazabilidad') {
       this.renderAdminTraceabilityTab(panel);
+      return;
+    }
+
+    // Pestaña Exclusiva Administración: Respaldos & Backups (.sql)
+    if (this.activeAdminTab === 'backups') {
+      this.renderAdminBackupsTab(panel);
       return;
     }
 
@@ -10194,7 +10204,7 @@ class JardinesApp {
             <label class="form-label" style="font-size: 11px; font-weight: 700;">Módulo</label>
             <select id="audit-filter-module" class="form-select" onchange="window.app.applyAuditFilters();">
               <option value="ALL" ${filters.module === 'ALL' ? 'selected' : ''}>Todos los módulos</option>
-              ${['AUTH', '2FA', 'PERFIL', 'SOLICITUDES', 'RESIDENTES', 'UNIDADES', 'PAGOS', 'ECF_DGII', 'VISITAS', 'MANTENIMIENTO', 'ASAMBLEAS', 'SUSCRIPCION', 'ADMINS', 'SYSTEM']
+              ${['AUTH', '2FA', 'PERFIL', 'SOLICITUDES', 'RESIDENTES', 'UNIDADES', 'PAGOS', 'ECF_DGII', 'VISITAS', 'MANTENIMIENTO', 'ASAMBLEAS', 'SUSCRIPCION', 'ADMINS', 'BACKUPS', 'SYSTEM']
                 .map(m => `<option value="${m}" ${filters.module === m ? 'selected' : ''}>${m}</option>`).join('')}
             </select>
           </div>
@@ -10424,6 +10434,300 @@ class JardinesApp {
   closeAuditDetailModal() {
     const modal = document.getElementById('audit-detail-modal');
     if (modal) modal.style.display = 'none';
+  }
+
+  // =========================================================================
+  // MÓDULO DE RESPALDOS & BACKUPS EN FORMATO .SQL (EXCLUSIVO ADMINISTRACIÓN)
+  // =========================================================================
+
+  _formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  renderAdminBackupsTab(panel) {
+    if (!this.isAdminLoggedIn) return;
+    const summary = this.backupDbSummary || { engine: 'sqlite', database_file: 'jardines_del_cerro.db', size_bytes: 0, total_tables: 0, total_rows: 0, tables: [] };
+    const backups = this.backupsList || [];
+
+    panel.innerHTML = `
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 14px; margin-bottom: 20px;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <h2 style="font-family: var(--font-display); font-size: 24px; font-weight: 800; color: var(--ink); margin: 0;">Respaldos & Backups del Sistema (.sql)</h2>
+            <span class="badge badge-success" style="font-weight: 700;">SQL Dump Oficial</span>
+          </div>
+          <p style="font-size: 13px; color: var(--dust); margin-top: 4px;">Exporta, almacena y restaura copias completas de la base de datos en formato estándar <code>.sql</code> (esquema DDL + datos).</p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button class="btn-outline" onclick="window.app.loadAdminBackups();" style="font-size: 12px; padding: 9px 14px;">🔄 Actualizar</button>
+          <button class="btn-primary" onclick="window.app.createAndDownloadLiveBackup();" style="font-size: 12px; padding: 9px 16px;">💾 Descargar Backup .sql Ahora</button>
+        </div>
+      </div>
+
+      <!-- KPI Cards del Estado Actual de la Base de Datos -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 20px;">
+        <div class="stat-card">
+          <div class="stat-label">Motor de Base de Datos</div>
+          <div class="stat-value" style="font-size: 18px; text-transform: uppercase;">${this._escapeHtml(summary.engine || 'SQLITE')}</div>
+          <div style="font-size: 11px; color: var(--dust);">${this._escapeHtml(summary.database_file || 'jardines_del_cerro.db')}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Tablas / Registros</div>
+          <div class="stat-value">${summary.total_tables || 0} / ${summary.total_rows || 0}</div>
+          <div style="font-size: 11px; color: var(--dust);">Tablas relacionales activas</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Tamaño Base de Datos</div>
+          <div class="stat-value">${this._formatBytes(summary.size_bytes)}</div>
+          <div style="font-size: 11px; color: var(--dust);">Volumen actual en disco</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Backups .sql Guardados</div>
+          <div class="stat-value" style="color: var(--pine);">${backups.length}</div>
+          <div style="font-size: 11px; color: var(--dust);">Snapshots listos para descarga</div>
+        </div>
+      </div>
+
+      ${!window.apiClient || !window.apiClient.isBackendOnline ? `
+        <div style="padding: 20px; border-radius: 10px; background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; margin-bottom: 18px;">
+          ⚠️ El backend no está en línea. La generación y restauración de archivos <code>.sql</code> requiere conexión activa con el servidor FastAPI.
+        </div>
+      ` : (this.backupLoadError ? `
+        <div style="padding: 16px; border-radius: 10px; background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; margin-bottom: 18px;">
+          🔒 ${this._escapeHtml(this.backupLoadError)}
+        </div>
+      ` : '')}
+
+      <!-- Acciones: Guardar Snapshot en Servidor + Restaurar desde .sql -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 20px;">
+        <div style="background: var(--white); border: 1px solid var(--linen); border-radius: var(--radius-lg); padding: 18px;">
+          <h3 style="font-size: 15px; font-weight: 800; color: var(--pine); margin: 0 0 6px 0;">📦 Crear Snapshot .sql en el Servidor</h3>
+          <p style="font-size: 12px; color: var(--dust); margin: 0 0 12px 0;">Guarda un punto de restauración <code>.sql</code> con huella SHA-256 antes de cambios importantes.</p>
+          <form onsubmit="window.app.createServerSnapshotBackup(event);" style="display: grid; gap: 10px;">
+            <div style="display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px;">
+              <div>
+                <label class="form-label" style="font-size: 11px; font-weight: 700;">Etiqueta</label>
+                <input type="text" id="backup-create-label" class="form-input" placeholder="cierre_mensual" value="manual" maxlength="30">
+              </div>
+              <div>
+                <label class="form-label" style="font-size: 11px; font-weight: 700;">Nota / Motivo (opcional)</label>
+                <input type="text" id="backup-create-note" class="form-input" placeholder="Ej. Respaldo previo a cierre de mes">
+              </div>
+            </div>
+            <button type="submit" class="btn-accent" style="justify-content: center; padding: 10px 16px;">+ Generar y Guardar Respaldo .sql</button>
+          </form>
+        </div>
+
+        <div style="background: var(--white); border: 1px solid var(--linen); border-radius: var(--radius-lg); padding: 18px;">
+          <h3 style="font-size: 15px; font-weight: 800; color: #92400E; margin: 0 0 6px 0;">♻️ Restaurar Base de Datos desde Archivo .sql</h3>
+          <p style="font-size: 12px; color: var(--dust); margin: 0 0 12px 0;">Sube un respaldo <code>.sql</code> previamente descargado. El sistema crea un respaldo preventivo automático antes de aplicar los cambios.</p>
+          <form onsubmit="window.app.handleUploadRestoreSql(event);" style="display: grid; gap: 10px;">
+            <div>
+              <label class="form-label" style="font-size: 11px; font-weight: 700;">Seleccionar archivo .sql</label>
+              <input type="file" id="backup-restore-file-input" class="form-input" accept=".sql,application/sql,text/plain" required style="padding: 7px;">
+            </div>
+            <button type="submit" class="btn-outline" style="justify-content: center; padding: 10px 16px; color: #B45309; border-color: #F59E0B;">
+              ⬆️ Validar y Restaurar desde .sql
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Listado de Respaldos .sql Almacenados -->
+      <div class="table-container" style="background: var(--white); border: 1px solid var(--linen); border-radius: var(--radius-lg); overflow-x: auto; margin-bottom: 18px;">
+        <div style="padding: 14px 18px; border-bottom: 1px solid var(--linen); display: flex; justify-content: space-between; align-items: center;">
+          <strong style="font-size: 14px; color: var(--ink);">Historial de Respaldos (.sql)</strong>
+          <span style="font-size: 11.5px; color: var(--dust);">Cada archivo incluye esquema DDL + INSERT INTO completos</span>
+        </div>
+        ${backups.length === 0 ? `
+          <div style="padding: 28px; text-align: center; color: var(--dust); font-size: 13px;">
+            Aún no hay snapshots guardados en el servidor. Usa <strong>"Descargar Backup .sql Ahora"</strong> o crea un snapshot arriba.
+          </div>
+        ` : `
+          <table class="data-table" style="width: 100%; font-size: 12px;">
+            <thead>
+              <tr>
+                <th>Archivo .sql</th>
+                <th>Fecha / Hora (RD)</th>
+                <th>Tablas / Registros</th>
+                <th>Tamaño</th>
+                <th>Generado por</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${backups.map(b => `
+                <tr>
+                  <td>
+                    <div style="font-weight: 700; font-family: monospace; color: var(--pine);">${this._escapeHtml(b.filename)}</div>
+                    <div style="font-size: 10px; font-family: monospace; color: var(--dust);">SHA-256: ${this._escapeHtml((b.sha256 || '').slice(0, 16))}...</div>
+                  </td>
+                  <td style="white-space: nowrap;">${this._escapeHtml(b.created_at_rd)}</td>
+                  <td>${b.tables_count ?? '-'} tablas · ${b.rows_count ?? '-'} filas</td>
+                  <td><strong>${this._formatBytes(b.size_bytes)}</strong></td>
+                  <td>${this._escapeHtml(b.created_by || 'Administración')}</td>
+                  <td>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                      <button type="button" class="btn-primary" style="font-size: 11px; padding: 4px 10px;" onclick="window.app.downloadBackupFile('${this._escapeHtml(b.filename)}');">⬇️ .sql</button>
+                      <button type="button" class="btn-outline" style="font-size: 11px; padding: 4px 10px;" onclick="window.app.previewBackupFile('${this._escapeHtml(b.filename)}');">👁️ Ver</button>
+                      <button type="button" class="btn-outline" style="font-size: 11px; padding: 4px 10px; color: #B45309; border-color: #F59E0B;" onclick="window.app.restoreFromServerBackup('${this._escapeHtml(b.filename)}');">♻️ Restaurar</button>
+                      <button type="button" class="btn-outline" style="font-size: 11px; padding: 4px 10px; color: #DC2626; border-color: rgba(220,38,38,0.35);" onclick="window.app.deleteBackupFile('${this._escapeHtml(b.filename)}');">🗑️</button>
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `}
+      </div>
+
+      ${summary.tables && summary.tables.length > 0 ? `
+        <div style="background: var(--white); border: 1px solid var(--linen); border-radius: var(--radius-lg); padding: 16px;">
+          <div style="font-size: 12.5px; font-weight: 800; color: var(--ink); margin-bottom: 10px;">Detalle de Tablas Respaldadas</div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px;">
+            ${summary.tables.map(t => `
+              <div style="background: var(--surface); border: 1px solid var(--linen); border-radius: 8px; padding: 8px 10px; display: flex; justify-content: space-between; font-size: 11.5px;">
+                <code style="font-weight: 700; color: var(--pine);">${this._escapeHtml(t.table)}</code>
+                <span><strong>${t.rows}</strong> reg.</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  async loadAdminBackups() {
+    if (!window.apiClient || !window.apiClient.isBackendOnline) return;
+    this.backupLoadError = null;
+    const res = await window.apiClient.listBackups();
+    if (res && res.success) {
+      this.backupDbSummary = res.db_summary;
+      this.backupsList = res.backups || [];
+    } else if (res && res.detail) {
+      this.backupLoadError = res.detail;
+    }
+    if (this.activeAdminTab === 'backups') {
+      const panel = document.getElementById('admin-content-panel');
+      if (panel) this.renderAdminBackupsTab(panel);
+    }
+  }
+
+  async createAndDownloadLiveBackup() {
+    try {
+      const fname = await window.apiClient.downloadLiveSqlBackup();
+      this.showToast(`💾 Respaldo descargado en formato .sql: ${fname}`);
+      await this.loadAdminBackups();
+    } catch (e) {
+      this.showToast(e.message || 'No se pudo descargar el backup .sql.', 'error');
+    }
+  }
+
+  async createServerSnapshotBackup(e) {
+    if (e) e.preventDefault();
+    const labelEl = document.getElementById('backup-create-label');
+    const noteEl = document.getElementById('backup-create-note');
+    const label = labelEl ? labelEl.value.trim() : 'manual';
+    const note = noteEl ? noteEl.value.trim() : '';
+
+    const res = await window.apiClient.createServerBackup(label, note);
+    if (!res || !res.success) {
+      this.showToast((res && res.detail) || 'No se pudo generar el snapshot .sql.', 'error');
+      return;
+    }
+    if (noteEl) noteEl.value = '';
+    this.showToast(`📦 Snapshot guardado: ${res.backup.filename}`);
+    await this.loadAdminBackups();
+  }
+
+  async downloadBackupFile(filename) {
+    try {
+      await window.apiClient.downloadSavedBackup(filename);
+      this.showToast(`⬇️ Descargando ${filename}`);
+    } catch (e) {
+      this.showToast(e.message || 'Error al descargar el respaldo .sql.', 'error');
+    }
+  }
+
+  async previewBackupFile(filename) {
+    const res = await window.apiClient.previewSavedBackup(filename);
+    if (!res || !res.success) {
+      this.showToast((res && res.detail) || 'No se pudo previsualizar el archivo .sql.', 'error');
+      return;
+    }
+    const modal = document.getElementById('backup-preview-modal');
+    const body = document.getElementById('backup-preview-modal-body');
+    if (!modal || !body) return;
+    body.innerHTML = `
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding-right: 36px;">
+        <div>
+          <h3 style="font-family: var(--font-display); font-size: 18px; color: var(--pine); margin: 0;">Vista Previa SQL · ${this._escapeHtml(res.filename)}</h3>
+          <div style="font-size: 12px; color: var(--dust);">Total líneas en archivo: ${res.total_lines}${res.truncated ? ' (mostrando primeras 140 líneas)' : ''}</div>
+        </div>
+        <button type="button" class="btn-primary" style="font-size: 12px; padding: 7px 14px;" onclick="window.app.downloadBackupFile('${this._escapeHtml(res.filename)}');">⬇️ Descargar .sql</button>
+      </div>
+      <pre style="background: #111827; color: #E5E7EB; padding: 14px; border-radius: 10px; font-size: 11px; max-height: 62vh; overflow: auto; line-height: 1.45; margin: 0;">${this._escapeHtml(res.preview)}</pre>
+    `;
+    modal.style.display = 'flex';
+  }
+
+  closeBackupPreviewModal() {
+    const modal = document.getElementById('backup-preview-modal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  async restoreFromServerBackup(filename) {
+    const ok = confirm(
+      `¿Confirmas restaurar toda la base de datos desde '${filename}'?\n\n` +
+      `El sistema guardará automáticamente un respaldo preventivo del estado actual antes de restaurar.`
+    );
+    if (!ok) return;
+
+    const res = await window.apiClient.restoreSavedBackup(filename);
+    if (!res || !res.success) {
+      this.showToast((res && res.detail) || 'Error al restaurar el respaldo .sql.', 'error');
+      return;
+    }
+    this.showToast(`♻️ ${res.message || 'Base de datos restaurada correctamente.'}`);
+    await this.loadAdminBackups();
+  }
+
+  async handleUploadRestoreSql(e) {
+    if (e) e.preventDefault();
+    const input = document.getElementById('backup-restore-file-input');
+    const file = input && input.files && input.files[0];
+    if (!file) {
+      this.showToast('Selecciona un archivo .sql primero.', 'warning');
+      return;
+    }
+    const ok = confirm(
+      `¿Confirmas restaurar la base de datos usando el archivo '${file.name}'?\n\n` +
+      `Se validará primero la integridad SQL y se creará un respaldo preventivo automático.`
+    );
+    if (!ok) return;
+
+    const res = await window.apiClient.restoreUploadedSqlBackup(file);
+    if (!res || !res.success) {
+      this.showToast((res && res.detail) || 'El archivo .sql no es válido o falló la restauración.', 'error');
+      return;
+    }
+    if (input) input.value = '';
+    this.showToast(`♻️ ${res.message || 'Base de datos restaurada desde archivo .sql.'}`);
+    await this.loadAdminBackups();
+  }
+
+  async deleteBackupFile(filename) {
+    if (!confirm(`¿Eliminar el archivo de respaldo '${filename}' del servidor?`)) return;
+    const res = await window.apiClient.deleteSavedBackup(filename);
+    if (!res || !res.success) {
+      this.showToast((res && res.detail) || 'No se pudo eliminar el archivo.', 'error');
+      return;
+    }
+    this.showToast(`🗑️ Respaldo '${filename}' eliminado.`);
+    await this.loadAdminBackups();
   }
 
 }

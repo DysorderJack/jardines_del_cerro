@@ -302,6 +302,141 @@ class ApiClient {
     window.URL.revokeObjectURL(url);
   }
 
+  // =========================================================================
+  // Respaldos & Backups en formato .SQL (Exclusivo Administración)
+  // =========================================================================
+
+  async listBackups() {
+    if (!this.isBackendOnline) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/admin/backups`, {
+        headers: this.getAuthHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, detail: data.detail || 'No autorizado para gestionar respaldos', _httpStatus: res.status };
+      }
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async createServerBackup(label = 'manual', note = '') {
+    try {
+      const res = await fetch(`${this.baseUrl}/admin/backups/create`, {
+        method: 'POST',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ label, note })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, detail: data.detail || 'Error al crear respaldo .sql' };
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async downloadLiveSqlBackup() {
+    const res = await fetch(`${this.baseUrl}/admin/backups/export-now`, {
+      headers: this.getAuthHeaders()
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Error al generar descarga .sql');
+    }
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename="?([^"]+)"?/i);
+    const filename = match ? match[1] : `Backup_Jardines_del_Cerro_IV_${new Date().toISOString().slice(0, 10)}.sql`;
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+    return filename;
+  }
+
+  async downloadSavedBackup(filename) {
+    const res = await fetch(`${this.baseUrl}/admin/backups/download/${encodeURIComponent(filename)}`, {
+      headers: this.getAuthHeaders()
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Error al descargar el archivo .sql');
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  }
+
+  async previewSavedBackup(filename) {
+    try {
+      const res = await fetch(`${this.baseUrl}/admin/backups/preview/${encodeURIComponent(filename)}`, {
+        headers: this.getAuthHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, detail: data.detail || 'Error al previsualizar respaldo' };
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async restoreSavedBackup(filename) {
+    try {
+      const res = await fetch(`${this.baseUrl}/admin/backups/restore/file/${encodeURIComponent(filename)}`, {
+        method: 'POST',
+        headers: this.getAuthHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, detail: data.detail || 'Error al restaurar respaldo' };
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async restoreUploadedSqlBackup(file) {
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch(`${this.baseUrl}/admin/backups/restore/upload`, {
+        method: 'POST',
+        headers: this.getAuthHeaders(),
+        body: formData
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, detail: data.detail || 'Error al restaurar archivo .sql' };
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
+  async deleteSavedBackup(filename) {
+    try {
+      const res = await fetch(`${this.baseUrl}/admin/backups/${encodeURIComponent(filename)}`, {
+        method: 'DELETE',
+        headers: this.getAuthHeaders()
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { success: false, detail: data.detail || 'Error al eliminar respaldo' };
+      return data;
+    } catch (e) {
+      return { success: false, detail: e.message };
+    }
+  }
+
   // Registro con archivo de contrato notariado
   async registerWithContract(formData) {
     if (!this.isBackendOnline) return null;
