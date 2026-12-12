@@ -176,35 +176,47 @@ class ECFService:
                 clean_comp = "131889921"
 
             imecf_payload = {
-                {
-                  "tipoEcf": "31",
-                  "tipoPago": "1",
-                  "idDoc": {
-                    "fechaLimitePago": "12-12-2026"
-                  },
-                  "comprador": {
-                    "rncComprador": clean_comp,
-                    "razonSocialComprador": razon_comp
-                  },
-                  "totales": {
-                    "montoGravadoTotal": f"{subtotal_dop:.2f}",
-                    "montoGravadoI1": f"{subtotal_dop:.2f}",
-                    "itbis1": "18",
-                    "totalItbis": f"{itbis_dop:.2f}",
-                    "totalItbis1":f"{itbis_dop:.2f}",
-                    "montoTotal": f"{total_dop:.2f}",
-                  },
-                  "items": [
-                    {
-                      "indicadorFacturacion": "1",
-                      "nombreItem": f"Licencia SaaS Sistema Condominal Jardines del Cerro IV ({period})"[:75],
-                      "indicadorBienoServicio": "2",
-                      "cantidadItem": "1",
-                      "unidadMedida": "43",
-                      "precioUnitarioItem":f"{subtotal_dop:.2f}",
-                      "montoItem": f"{subtotal_dop:.2f}"
+                "ECF": {
+                    "Encabezado": {
+                        "Version": "1.0",
+                        "IdDoc": {
+                            "TipoeCF": "31",
+                            "IndicadorEnvioDiferido": "1",
+                            "IndicadorMontoGravado": "0",
+                            "IndicadorServicioTodoIncluido": "1",
+                            "TipoIngresos": "01",
+                            "TipoPago": "1",
+                            "TablaFormasPago": {
+                                "FormaDePago": [
+                                    {"FormaPago": 1, "MontoPago": f"{total_dop:.2f}"}
+                                ]
+                            }
+                        },
+                        "Comprador": {
+                            "RNCComprador": clean_comp,
+                            "RazonSocialComprador": razon_comp
+                        },
+                        "Totales": {
+                            "MontoGravadoTotal": f"{subtotal_dop:.2f}",
+                            "MontoGravadoI1": f"{subtotal_dop:.2f}",
+                            "ITBIS1": "18",
+                            "TotalITBIS": f"{itbis_dop:.2f}",
+                            "TotalITBIS1": f"{itbis_dop:.2f}",
+                            "MontoTotal": f"{total_dop:.2f}"
+                        }
+                    },
+                    "DetallesItems": {
+                        "Item": {
+                            "NumeroLinea": "1",
+                            "IndicadorFacturacion": "1",
+                            "NombreItem": f"Licencia SaaS Sistema Condominal Jardines del Cerro IV ({period})"[:75],
+                            "IndicadorBienoServicio": "2",
+                            "CantidadItem": "1",
+                            "UnidadMedida": "43",
+                            "PrecioUnitarioItem": f"{subtotal_dop:.2f}",
+                            "MontoItem": f"{subtotal_dop:.2f}"
+                        }
                     }
-                  ]
                 }
             }
 
