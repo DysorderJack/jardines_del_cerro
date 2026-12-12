@@ -196,7 +196,7 @@ def api_info():
         "ai_engine": "Google Gemini (gemini-2.0-flash)",
         "payments": "PayPal Subscriptions API",
         "tax_authority": "DGII (Ley 173-07 / Ley 5038 / Ley 32-23 Facturación Electrónica)",
-        "electronic_invoicing": "e-CF Tipo E31 (Crédito Fiscal) & E32 (Consumo)"
+        "electronic_invoicing": "IMECF Platform API v2 — e-CF E31 (Crédito Fiscal), E32 (Consumo) & E34 (Nota de Crédito)"
     }
 
 # 8. Servir frontend de sitio_web si index.html existe en el directorio padre

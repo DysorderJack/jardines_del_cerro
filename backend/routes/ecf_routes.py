@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import ElectronicInvoice, Subscription, User, Payment
-from schemas import TenantEmitE32Request, AdminCancelSubscriptionRequest
+from schemas import TenantEmitE32Request, AdminCancelSubscriptionRequest, ECFv2EmitRequest
 from services.ecf_service import ECFService
 from services.audit_service import record_audit
 
@@ -690,6 +690,80 @@ def emit_e34_cancellation_invoice(
         "qr_url": new_inv.qr_url,
         "e34": inv_dict,
         "invoice": inv_dict
+    }
+
+
+@router.post("/v2/emit")
+def emit_v2_invoice(
+    payload: ECFv2EmitRequest,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """
+    Emite un Comprobante Fiscal Electrónico usando directamente el esquema oficial
+    IMECF Platform Versión 2 (`/api/v2/ecf/send`).
+    """
+    payload_dict = payload.model_dump(exclude_none=True)
+    ecf_data = ECFService.emit_v2_custom(
+        payload_v2=payload_dict,
+        user_id=payload.user_id,
+        concept=payload.concept,
+    )
+
+    if not ecf_data.get("api_dispatched"):
+        raise HTTPException(
+            status_code=502,
+            detail=ecf_data.get("api_error") or "Error al emitir comprobante electrónico en IMECF Platform v2."
+        )
+
+    new_inv = ElectronicInvoice(
+        id=ecf_data["id"],
+        encf=ecf_data["encf"],
+        type_id=ecf_data["type_id"],
+        type_name=ecf_data["type_name"],
+        context=payload.context or "custom_v2",
+        user_id=ecf_data["user_id"],
+        paypal_reference=f"V2-PAGO-{payload.tipoPago or '1'}",
+        rnc_emisor=ecf_data["rnc_emisor"],
+        razon_social_emisor=ecf_data["razon_social_emisor"],
+        rnc_receptor=ecf_data["rnc_receptor"],
+        razon_social_receptor=ecf_data["razon_social_receptor"],
+        concept=ecf_data["concept"],
+        currency="DOP",
+        exchange_rate=1.0,
+        amount_usd=ecf_data["amount_usd"],
+        subtotal_dop=ecf_data["subtotal_dop"],
+        itbis_dop=ecf_data["itbis_dop"],
+        total_dop=ecf_data["total_dop"],
+        security_code=ecf_data["security_code"],
+        qr_url=ecf_data["qr_url"],
+        status=ecf_data["status"],
+        dgii_track_id=ecf_data["dgii_track_id"],
+    )
+    db.add(new_inv)
+    record_audit(
+        db=db,
+        module="ECF_DGII",
+        action="EMIT_ECF_V2",
+        summary=f"Comprobante v2 e-CF {ecf_data['encf']} emitido para {ecf_data['razon_social_receptor']} (RD$ {ecf_data['total_dop']:.2f})",
+        request=request,
+        entity_type="ElectronicInvoice",
+        entity_id=ecf_data["encf"],
+        after_data={
+            "encf": ecf_data["encf"],
+            "tipoEcf": ecf_data["type_id"],
+            "rncComprador": ecf_data["rnc_receptor"],
+            "montoTotal": ecf_data["total_dop"],
+        },
+        severity="INFO",
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "api_version": "v2",
+        "message": f"Comprobante electrónico {ecf_data['encf']} emitido exitosamente mediante IMECF API v2.",
+        "invoice": ecf_data,
     }
 
 @router.get("/invoice/{encf}/print", response_class=HTMLResponse)

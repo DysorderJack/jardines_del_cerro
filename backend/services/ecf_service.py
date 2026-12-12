@@ -102,6 +102,51 @@ class ECFService:
         )
 
     @classmethod
+    def _dispatch_v2(cls, payload_v2: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Despacha un comprobante electrónico usando la API Versión 2 de IMECF Platform:
+        POST {ECF_API_BASE_URL}/api/v2/ecf/send
+        """
+        if not (ECF_API_KEY and ECF_API_BASE_URL):
+            return {
+                "api_called": False,
+                "api_success": False,
+                "api_error": "Credenciales de IMECF Platform (ECF_API_KEY o ECF_API_BASE_URL) no configuradas.",
+                "raw": None,
+            }
+
+        headers = {
+            "x-api-key": ECF_API_KEY,
+            "X-API-Key": ECF_API_KEY,
+            "Content-Type": "application/json",
+        }
+        url = f"{ECF_API_BASE_URL.rstrip('/')}/api/v2/ecf/send"
+
+        try:
+            resp = requests.post(url, json=payload_v2, headers=headers, timeout=30.0)
+            if resp.status_code in (200, 201, 202):
+                res_json = resp.json()
+                return {
+                    "api_called": True,
+                    "api_success": True,
+                    "api_error": None,
+                    "raw": res_json,
+                }
+            return {
+                "api_called": True,
+                "api_success": False,
+                "api_error": f"Error HTTP {resp.status_code} desde IMECF Platform v2: {resp.text}",
+                "raw": None,
+            }
+        except Exception as e:
+            return {
+                "api_called": True,
+                "api_success": False,
+                "api_error": f"Excepción al contactar IMECF Platform v2: {str(e)}",
+                "raw": None,
+            }
+
+    @classmethod
     def emit_e31_credito_fiscal(
         cls,
         user_email: str,
@@ -160,7 +205,7 @@ class ECFService:
         invoice_id = f"ecf-e31-{int(now.timestamp())}"
         track_id = f"TRK-DGII-{now.strftime('%Y%m%d')}-{random.randint(100000, 999999)}"
 
-        # 1. Despachar a la API externa de facturación electrónica IMECF Platform
+        # 1. Despachar a la API externa de facturación electrónica IMECF Platform (Versión 2)
         api_response_data = None
         api_called = False
         api_success = False
@@ -169,92 +214,65 @@ class ECFService:
         xml_url = None
         estado = "Pendiente"
 
-        if ECF_API_KEY and ECF_API_BASE_URL:
-            api_called = True
-            clean_comp = cls._clean_rnc(rnc_comp)
-            if len(clean_comp) < 9:
-                clean_comp = "131889921"
+        clean_comp = cls._clean_rnc(rnc_comp)
+        if len(clean_comp) < 9:
+            clean_comp = "131889921"
 
-            imecf_payload = {
-                "ECF": {
-                    "Encabezado": {
-                        "Version": "1.0",
-                        "IdDoc": {
-                            "TipoeCF": "31",
-                            "IndicadorEnvioDiferido": "1",
-                            "IndicadorMontoGravado": "0",
-                            "IndicadorServicioTodoIncluido": "1",
-                            "TipoIngresos": "01",
-                            "TipoPago": "1",
-                            "TablaFormasPago": {
-                                "FormaDePago": [
-                                    {"FormaPago": 1, "MontoPago": f"{total_dop:.2f}"}
-                                ]
-                            }
-                        },
-                        "Comprador": {
-                            "RNCComprador": clean_comp,
-                            "RazonSocialComprador": razon_comp
-                        },
-                        "Totales": {
-                            "MontoGravadoTotal": f"{subtotal_dop:.2f}",
-                            "MontoGravadoI1": f"{subtotal_dop:.2f}",
-                            "ITBIS1": "18",
-                            "TotalITBIS": f"{itbis_dop:.2f}",
-                            "TotalITBIS1": f"{itbis_dop:.2f}",
-                            "MontoTotal": f"{total_dop:.2f}"
-                        }
-                    },
-                    "DetallesItems": {
-                        "Item": {
-                            "NumeroLinea": "1",
-                            "IndicadorFacturacion": "1",
-                            "NombreItem": f"Licencia SaaS Sistema Condominal Jardines del Cerro IV ({period})"[:75],
-                            "IndicadorBienoServicio": "2",
-                            "CantidadItem": "1",
-                            "UnidadMedida": "43",
-                            "PrecioUnitarioItem": f"{subtotal_dop:.2f}",
-                            "MontoItem": f"{subtotal_dop:.2f}"
-                        }
-                    }
+        fecha_limite_pago = (now + timedelta(days=30)).strftime("%d-%m-%Y")
+        imecf_payload_v2 = {
+            "tipoEcf": "31",
+            "tipoPago": "1",
+            "idDoc": {
+                "fechaLimitePago": fecha_limite_pago
+            },
+            "comprador": {
+                "rncComprador": clean_comp,
+                "razonSocialComprador": razon_comp
+            },
+            "totales": {
+                "montoGravadoTotal": f"{subtotal_dop:.2f}",
+                "montoGravadoI1": f"{subtotal_dop:.2f}",
+                "montoExento": "0",
+                "itbis1": "18",
+                "totalItbis": f"{itbis_dop:.2f}",
+                "totalItbis1": f"{itbis_dop:.2f}",
+                "montoTotal": f"{total_dop:.2f}",
+                "montoNoFacturable": "0"
+            },
+            "items": [
+                {
+                    "indicadorFacturacion": "1",
+                    "nombreItem": f"Licencia SaaS Sistema Condominal Jardines del Cerro IV ({period})"[:75],
+                    "indicadorBienoServicio": "2",
+                    "cantidadItem": "1",
+                    "unidadMedida": "43",
+                    "precioUnitarioItem": f"{subtotal_dop:.2f}",
+                    "montoItem": f"{subtotal_dop:.2f}"
                 }
-            }
+            ]
+        }
 
-            headers = {
-                "x-api-key": ECF_API_KEY,
-                "X-API-Key": ECF_API_KEY,
-                "Content-Type": "application/json"
-            }
-
-            try:
-                url = f"{ECF_API_BASE_URL.rstrip('/')}/api/v1/ecf/send"
-                resp = requests.post(url, json=imecf_payload, headers=headers, timeout=30.0)
-                if resp.status_code in (200, 201, 202):
-                    res_json = resp.json()
-                    api_success = True
-                    api_response_data = res_json
-                    if res_json.get("encf"):
-                        encf = res_json.get("encf")
-                    if res_json.get("codigoSeguridad"):
-                        security_code = res_json.get("codigoSeguridad")
-                    if res_json.get("dgiiUrl"):
-                        qr_url = res_json.get("dgiiUrl")
-                    if res_json.get("trackId"):
-                        track_id = res_json.get("trackId")
-                    if res_json.get("id"):
-                        invoice_id = f"ecf-e31-{res_json.get('id')}"
-                        imecf_id = res_json.get("id")
-                    if res_json.get("xmlUrl"):
-                        xml_url = res_json.get("xmlUrl")
-                    estado = res_json.get("estado", "Aceptado")
-                else:
-                    api_success = False
-                    api_error_message = f"Error HTTP {resp.status_code} desde IMECF Platform: {resp.text}"
-            except Exception as e:
-                api_success = False
-                api_error_message = f"Excepción al contactar IMECF Platform: {str(e)}"
-        else:
-            api_error_message = "Credenciales de IMECF Platform (ECF_API_KEY o ECF_API_BASE_URL) no configuradas."
+        dispatch_res = cls._dispatch_v2(imecf_payload_v2)
+        api_called = dispatch_res["api_called"]
+        api_success = dispatch_res["api_success"]
+        api_error_message = dispatch_res["api_error"]
+        res_json = dispatch_res["raw"]
+        if api_success and res_json:
+            api_response_data = res_json
+            if res_json.get("encf"):
+                encf = res_json.get("encf")
+            if res_json.get("codigoSeguridad"):
+                security_code = res_json.get("codigoSeguridad")
+            if res_json.get("dgiiUrl"):
+                qr_url = res_json.get("dgiiUrl")
+            if res_json.get("trackId") or res_json.get("id"):
+                track_id = res_json.get("trackId") or res_json.get("id")
+            if res_json.get("id"):
+                invoice_id = f"ecf-e31-{res_json.get('id')}"
+                imecf_id = res_json.get("id")
+            if res_json.get("xmlUrl"):
+                xml_url = res_json.get("xmlUrl")
+            estado = res_json.get("estado", "Aceptado")
 
         concept = f"Licencia SaaS Gestión Condominal Torre Jardines del Cerro IV ({period}) — PayPal #{paypal_order_id}"
 
@@ -333,72 +351,49 @@ class ECFService:
             fecha_emision=now.strftime("%d-%m-%Y")
         )
 
-        # Despacho en vivo a IMECF Platform (TesteCF DGII)
-        api_success = False
-        track_id = None
-        if ECF_API_KEY and ECF_API_BASE_URL:
-            imecf_payload = {
-                "ECF": {
-                    "Encabezado": {
-                        "Version": "1.0",
-                        "IdDoc": {
-                            "TipoeCF": "32",
-                            "IndicadorEnvioDiferido": "1",
-                            "IndicadorMontoGravado": "0",
-                            "TipoIngresos": "02",
-                            "TipoPago": "1",
-                            "TablaFormasPago": {
-                                "FormaDePago": [
-                                    {"FormaPago": 1, "MontoPago": f"{amount_dop:.2f}"}
-                                ]
-                            }
-                        },
-                        "Comprador": {
-                            "RNCComprador": clean_ced if len(clean_ced) >= 9 else "00000000000",
-                            "RazonSocialComprador": resident_name or "Consumidor Final"
-                        },
-                        "Totales": {
-                            "MontoExento": f"{amount_dop:.2f}",
-                            "MontoTotal": f"{amount_dop:.2f}"
-                        }
-                    },
-                    "DetallesItems": {
-                        "Item": {
-                            "NumeroLinea": "1",
-                            "IndicadorFacturacion": "4",
-                            "NombreItem": f"Cuota de Mantenimiento Torre Jardines del Cerro IV - Unidad {unit}",
-                            "IndicadorBienoServicio": "2",
-                            "CantidadItem": "1",
-                            "UnidadMedida": "43",
-                            "PrecioUnitarioItem": f"{amount_dop:.2f}",
-                            "MontoItem": f"{amount_dop:.2f}"
-                        }
-                    }
+        # Despacho en vivo a IMECF Platform v2 (TesteCF DGII)
+        imecf_payload_v2 = {
+            "tipoEcf": "32",
+            "tipoPago": "1",
+            "comprador": {
+                "rncComprador": clean_ced if len(clean_ced) >= 9 else "00000000000",
+                "razonSocialComprador": resident_name or "Consumidor Final"
+            },
+            "totales": {
+                "montoGravadoTotal": "0.00",
+                "montoExento": f"{amount_dop:.2f}",
+                "montoTotal": f"{amount_dop:.2f}",
+                "montoNoFacturable": "0"
+            },
+            "items": [
+                {
+                    "indicadorFacturacion": "4",
+                    "nombreItem": f"Cuota de Mantenimiento Torre Jardines del Cerro IV - Unidad {unit}"[:75],
+                    "indicadorBienoServicio": "2",
+                    "cantidadItem": "1",
+                    "unidadMedida": "43",
+                    "precioUnitarioItem": f"{amount_dop:.2f}",
+                    "montoItem": f"{amount_dop:.2f}"
                 }
-            }
+            ]
+        }
 
-            headers = {
-                "x-api-key": ECF_API_KEY,
-                "X-API-Key": ECF_API_KEY,
-                "Content-Type": "application/json"
-            }
-
-            try:
-                url = f"{ECF_API_BASE_URL.rstrip('/')}/api/v1/ecf/send"
-                resp = requests.post(url, json=imecf_payload, headers=headers, timeout=30.0)
-                if resp.status_code in (200, 201, 202):
-                    res_json = resp.json()
-                    api_success = True
-                    if res_json.get("encf"):
-                        encf = res_json.get("encf")
-                    if res_json.get("codigoSeguridad"):
-                        security_code = res_json.get("codigoSeguridad")
-                    if res_json.get("dgiiUrl"):
-                        qr_url = res_json.get("dgiiUrl")
-                    if res_json.get("trackId"):
-                        track_id = res_json.get("trackId")
-            except Exception:
-                api_success = False
+        dispatch_res = cls._dispatch_v2(imecf_payload_v2)
+        api_success = dispatch_res["api_success"]
+        res_json = dispatch_res["raw"]
+        track_id = None
+        xml_url = None
+        if api_success and res_json:
+            if res_json.get("encf"):
+                encf = res_json.get("encf")
+            if res_json.get("codigoSeguridad"):
+                security_code = res_json.get("codigoSeguridad")
+            if res_json.get("dgiiUrl"):
+                qr_url = res_json.get("dgiiUrl")
+            if res_json.get("trackId") or res_json.get("id"):
+                track_id = res_json.get("trackId") or res_json.get("id")
+            if res_json.get("xmlUrl"):
+                xml_url = res_json.get("xmlUrl")
 
         return {
             "id": f"ecf-e32-{int(now.timestamp())}",
@@ -414,6 +409,10 @@ class ECFService:
             "total_dop": amount_dop,
             "security_code": security_code,
             "qr_url": qr_url,
+            "xml_url": xml_url,
+            "dgii_track_id": track_id,
+            "api_dispatched": api_success,
+            "api_version": "v2",
             "status": "Aceptado por DGII (Ley 32-23)",
             "issued_at": fecha_display,
             "issued_at_str": fecha_display,
@@ -486,94 +485,71 @@ class ECFService:
         xml_url = None
         estado = "Aceptado por DGII (Ley 32-23) [Simulado]"
 
-        if ECF_API_KEY and ECF_API_BASE_URL:
-            api_called = True
-            clean_comp = cls._clean_rnc(rnc_comp)
-            if len(clean_comp) < 9:
-                clean_comp = "131889921"
+        clean_comp = cls._clean_rnc(rnc_comp)
+        if len(clean_comp) < 9:
+            clean_comp = "131889921"
 
-            # En la DGII, si la factura original fue emitida hace <= 30 días, IndicadorNotaCredito es "0" (permite rebajar ITBIS)
-            imecf_payload = {
-                "ECF": {
-                    "Encabezado": {
-                        "Version": "1.0",
-                        "IdDoc": {
-                            "TipoeCF": "34",
-                            "IndicadorNotaCredito": "0",
-                            "IndicadorMontoGravado": "0",
-                            "IndicadorServicioTodoIncluido": "1",
-                            "TipoIngresos": "01",
-                            "TipoPago": "1"
-                        },
-                        "Comprador": {
-                            "RNCComprador": clean_comp,
-                            "RazonSocialComprador": razon_comp
-                        },
-                        "Totales": {
-                            "MontoGravadoTotal": f"{subtotal_dop:.2f}",
-                            "MontoGravadoI1": f"{subtotal_dop:.2f}",
-                            "ITBIS1": "18",
-                            "TotalITBIS": f"{itbis_dop:.2f}",
-                            "TotalITBIS1": f"{itbis_dop:.2f}",
-                            "MontoTotal": f"{total_dop:.2f}"
-                        }
-                    },
-                    "DetallesItems": {
-                        "Item": {
-                            "NumeroLinea": "1",
-                            "IndicadorFacturacion": "1",
-                            "NombreItem": f"Nota de Crédito por Cancelación SaaS - Ref: {target_modified}"[:75],
-                            "IndicadorBienoServicio": "2",
-                            "CantidadItem": "1",
-                            "UnidadMedida": "43",
-                            "PrecioUnitarioItem": f"{subtotal_dop:.2f}",
-                            "MontoItem": f"{subtotal_dop:.2f}"
-                        }
-                    },
-                    "InformacionReferencia": {
-                        "NCFModificado": target_modified,
-                        "FechaNCFModificado": now.strftime("%d-%m-%Y"),
-                        "CodigoModificacion": "1",
-                        "RazonModificacion": cancel_reason[:150]
-                    }
+        imecf_payload_v2 = {
+            "tipoEcf": "34",
+            "tipoPago": "1",
+            "comprador": {
+                "rncComprador": clean_comp,
+                "razonSocialComprador": razon_comp
+            },
+            "totales": {
+                "montoGravadoTotal": f"{subtotal_dop:.2f}",
+                "montoGravadoI1": f"{subtotal_dop:.2f}",
+                "montoExento": "0",
+                "itbis1": "18",
+                "totalItbis": f"{itbis_dop:.2f}",
+                "totalItbis1": f"{itbis_dop:.2f}",
+                "montoTotal": f"{total_dop:.2f}",
+                "montoNoFacturable": "0"
+            },
+            "items": [
+                {
+                    "indicadorFacturacion": "1",
+                    "nombreItem": f"Nota de Crédito por Cancelación SaaS - Ref: {target_modified}"[:75],
+                    "indicadorBienoServicio": "2",
+                    "cantidadItem": "1",
+                    "unidadMedida": "43",
+                    "precioUnitarioItem": f"{subtotal_dop:.2f}",
+                    "montoItem": f"{subtotal_dop:.2f}"
                 }
+            ],
+            "informacionReferencia": {
+                "ncfModificado": target_modified,
+                "fechaNcfModificado": now.strftime("%d-%m-%Y"),
+                "codigoModificacion": "1",
+                "razonModificacion": cancel_reason[:150]
             }
+        }
 
-            headers = {
-                "x-api-key": ECF_API_KEY,
-                "X-API-Key": ECF_API_KEY,
-                "Content-Type": "application/json"
-            }
-
-            try:
-                url = f"{ECF_API_BASE_URL.rstrip('/')}/api/v1/ecf/send"
-                resp = requests.post(url, json=imecf_payload, headers=headers, timeout=30.0)
-                if resp.status_code in (200, 201, 202):
-                    res_json = resp.json()
-                    api_success = True
-                    api_response_data = res_json
-                    if res_json.get("encf"):
-                        encf = res_json.get("encf")
-                    if res_json.get("codigoSeguridad"):
-                        security_code = res_json.get("codigoSeguridad")
-                    if res_json.get("dgiiUrl"):
-                        qr_url = res_json.get("dgiiUrl")
-                    if res_json.get("trackId"):
-                        track_id = res_json.get("trackId")
-                    if res_json.get("id"):
-                        invoice_id = f"ecf-e34-{res_json.get('id')}"
-                        imecf_id = res_json.get("id")
-                    if res_json.get("xmlUrl"):
-                        xml_url = res_json.get("xmlUrl")
-                    estado = res_json.get("estado", "Aceptado")
-                    if estado == "Aceptado":
-                        estado = "Aceptado por DGII (IMECF Platform)"
-                else:
-                    api_error_message = f"HTTP {resp.status_code}: {resp.text[:300]}"
-                    estado = "Aceptado por DGII (Ley 32-23) [Simulado]"
-            except Exception as e:
-                api_error_message = str(e)
-                estado = "Aceptado por DGII (Ley 32-23) [Simulado]"
+        dispatch_res = cls._dispatch_v2(imecf_payload_v2)
+        api_called = dispatch_res["api_called"]
+        api_success = dispatch_res["api_success"]
+        api_error_message = dispatch_res["api_error"]
+        res_json = dispatch_res["raw"]
+        if api_success and res_json:
+            api_response_data = res_json
+            if res_json.get("encf"):
+                encf = res_json.get("encf")
+            if res_json.get("codigoSeguridad"):
+                security_code = res_json.get("codigoSeguridad")
+            if res_json.get("dgiiUrl"):
+                qr_url = res_json.get("dgiiUrl")
+            if res_json.get("trackId") or res_json.get("id"):
+                track_id = res_json.get("trackId") or res_json.get("id")
+            if res_json.get("id"):
+                invoice_id = f"ecf-e34-{res_json.get('id')}"
+                imecf_id = res_json.get("id")
+            if res_json.get("xmlUrl"):
+                xml_url = res_json.get("xmlUrl")
+            estado = res_json.get("estado", "Aceptado")
+            if estado in ("Aceptado", "EN_COLA", "DOCUMENTO_FIRMADO"):
+                estado = f"Aceptado por DGII (IMECF Platform v2 - {estado})"
+        elif api_called:
+            estado = "Aceptado por DGII (Ley 32-23) [Simulado]"
 
         return {
             "id": invoice_id,
@@ -610,6 +586,149 @@ class ECFService:
             "api_response": api_response_data,
             "api_error": api_error_message,
             "xml_url": xml_url
+        }
+
+    @classmethod
+    def emit_v2_custom(cls, payload_v2: Dict[str, Any], user_id: Optional[str] = None, concept: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Emite cualquier comprobante electrónico compatible con el esquema oficial IMECF v2
+        (POST /api/v2/ecf/send) aceptando directamente la estructura:
+        tipoEcf, tipoPago, idDoc, comprador, totales, items e informacionReferencia.
+        """
+        now = cls.get_dominican_now()
+        timestamp_str = now.strftime("%Y%m%d%H%M%S")
+        fecha_display = now.strftime("%d/%m/%Y %I:%M %p")
+
+        tipo_ecf = str(payload_v2.get("tipoEcf") or "31").strip()
+        comprador = payload_v2.get("comprador") or {}
+        totales = payload_v2.get("totales") or {}
+        items = payload_v2.get("items") or []
+
+        rnc_comp = cls._clean_rnc(comprador.get("rncComprador") or "131889921")
+        razon_comp = comprador.get("razonSocialComprador") or "Receptor Fiscal"
+
+        def _f(val, default=0.0):
+            try:
+                return float(val)
+            except Exception:
+                return default
+
+        total_dop = round(_f(totales.get("montoTotal"), 0.0), 2)
+        itbis_dop = round(_f(totales.get("totalItbis"), 0.0), 2)
+        subtotal_dop = round(
+            _f(totales.get("montoGravadoTotal"), 0.0) + _f(totales.get("montoExento"), 0.0),
+            2,
+        )
+        if subtotal_dop <= 0 and total_dop > 0:
+            subtotal_dop = round(total_dop - itbis_dop, 2)
+
+        seq_num = int(time.time()) % 1000000 + 300
+        encf = f"E{tipo_ecf}{seq_num:010d}"
+        security_code = cls._generate_security_code(
+            rnc_emisor=ECF_RNC_EMISOR,
+            rnc_comprador=rnc_comp,
+            encf=encf,
+            total_dop=total_dop,
+            timestamp=timestamp_str,
+        )
+        qr_url = cls._build_dgii_qr_url(
+            rnc_emisor=ECF_RNC_EMISOR,
+            rnc_comprador=rnc_comp,
+            encf=encf,
+            total_dop=total_dop,
+            security_code=security_code,
+            fecha_emision=now.strftime("%d-%m-%Y"),
+        )
+
+        clean_payload = {
+            "tipoEcf": tipo_ecf,
+            "comprador": {
+                "rncComprador": rnc_comp,
+                "razonSocialComprador": razon_comp,
+            },
+            "totales": totales,
+            "items": items,
+        }
+        if payload_v2.get("tipoPago") is not None:
+            clean_payload["tipoPago"] = str(payload_v2["tipoPago"])
+        if payload_v2.get("idDoc"):
+            clean_payload["idDoc"] = {k: v for k, v in payload_v2["idDoc"].items() if v is not None}
+        if payload_v2.get("informacionReferencia"):
+            clean_payload["informacionReferencia"] = {
+                k: v for k, v in payload_v2["informacionReferencia"].items() if v is not None
+            }
+
+        dispatch_res = cls._dispatch_v2(clean_payload)
+        api_success = dispatch_res["api_success"]
+        api_error_message = dispatch_res["api_error"]
+        res_json = dispatch_res["raw"]
+
+        imecf_id = None
+        xml_url = None
+        track_id = f"TRK-DGII-V2-{now.strftime('%Y%m%d')}-{random.randint(100000, 999999)}"
+        invoice_id = f"ecf-v2-{tipo_ecf}-{int(now.timestamp())}"
+        estado = "Fallo en registro IMECF Platform v2"
+
+        if api_success and res_json:
+            if res_json.get("encf"):
+                encf = res_json["encf"]
+            if res_json.get("codigoSeguridad"):
+                security_code = res_json["codigoSeguridad"]
+            if res_json.get("dgiiUrl"):
+                qr_url = res_json["dgiiUrl"]
+            if res_json.get("trackId") or res_json.get("id"):
+                track_id = res_json.get("trackId") or res_json.get("id")
+            if res_json.get("id"):
+                imecf_id = res_json["id"]
+                invoice_id = f"ecf-v2-{res_json['id']}"
+            if res_json.get("xmlUrl"):
+                xml_url = res_json["xmlUrl"]
+            raw_estado = res_json.get("estado", "Aceptado")
+            estado = f"Aceptado por DGII (IMECF Platform v2 - {raw_estado})"
+
+        type_names = {
+            "31": "Factura de Crédito Fiscal Electrónica",
+            "32": "Factura de Consumo Electrónica",
+            "33": "Nota de Débito Electrónica",
+            "34": "Nota de Crédito Electrónica",
+        }
+        first_item_name = items[0].get("nombreItem") if items else "Comprobante Electrónico v2"
+        final_concept = concept or (
+            first_item_name if len(items) == 1 else f"{first_item_name} (+{len(items) - 1} ítems)"
+        )
+
+        return {
+            "id": invoice_id,
+            "imecf_id": imecf_id,
+            "encf": encf,
+            "type_id": tipo_ecf,
+            "type_name": type_names.get(tipo_ecf, f"Comprobante Fiscal Electrónico e-CF {tipo_ecf}"),
+            "api_version": "v2",
+            "user_id": user_id or razon_comp,
+            "rnc_emisor": ECF_RNC_EMISOR,
+            "razon_social_emisor": ECF_RAZON_SOCIAL_EMISOR,
+            "rnc_receptor": rnc_comp,
+            "razon_social_receptor": razon_comp,
+            "concept": final_concept,
+            "currency": "DOP",
+            "exchange_rate": 1.0,
+            "amount_usd": round(total_dop / float(ECF_DEFAULT_EXCHANGE_RATE or 60.5), 2),
+            "subtotal_dop": subtotal_dop,
+            "itbis_dop": itbis_dop,
+            "total_dop": total_dop,
+            "security_code": security_code,
+            "qr_url": qr_url,
+            "xml_url": xml_url,
+            "dgii_track_id": track_id,
+            "status": estado,
+            "issued_at": fecha_display,
+            "issued_at_str": fecha_display,
+            "api_dispatched": api_success,
+            "api_error": api_error_message,
+            "items": items,
+            "idDoc": clean_payload.get("idDoc"),
+            "tipoPago": clean_payload.get("tipoPago"),
+            "raw_response": res_json,
         }
 
     @classmethod

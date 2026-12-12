@@ -76,6 +76,7 @@ ECF_API_BASE_URL = get_clean_env("ECF_API_BASE_URL", "https://api.ecf.imendozaso
 ECF_RNC_EMISOR = get_clean_env("ECF_RNC_EMISOR", "132907401")
 ECF_RAZON_SOCIAL_EMISOR = get_clean_env("ECF_RAZON_SOCIAL_EMISOR", "UTESA")
 ECF_ENVIRONMENT = get_clean_env("ECF_ENVIRONMENT", "TesteCF")  # 'TesteCF' o 'eCF'
+ECF_API_VERSION = get_clean_env("ECF_API_VERSION", "v2")
 ECF_DEFAULT_EXCHANGE_RATE = float(get_clean_env("ECF_DEFAULT_EXCHANGE_RATE", "60.50"))
 
 

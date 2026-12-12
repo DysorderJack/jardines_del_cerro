@@ -221,4 +221,58 @@ class TwoFactorDisableRequest(BaseModel):
     code: Optional[str] = None
 
 
+# Facturación Electrónica v2 (IMECF Platform /api/v2/ecf/send)
+class ECFv2IdDoc(BaseModel):
+    fechaLimitePago: Optional[str] = None
+    indicadorEnvioDiferido: Optional[str] = None
+    tipoIngresos: Optional[str] = None
+
+
+class ECFv2Comprador(BaseModel):
+    rncComprador: str
+    razonSocialComprador: str
+
+
+class ECFv2Totales(BaseModel):
+    montoGravadoTotal: Optional[str] = "0.00"
+    montoGravadoI1: Optional[str] = None
+    montoExento: Optional[str] = "0"
+    itbis1: Optional[str] = "18"
+    totalItbis: Optional[str] = "0.00"
+    totalItbis1: Optional[str] = None
+    montoTotal: str
+    montoNoFacturable: Optional[str] = "0"
+
+
+class ECFv2Item(BaseModel):
+    indicadorFacturacion: str = "1"
+    nombreItem: str
+    indicadorBienoServicio: str = "1"
+    cantidadItem: str = "1"
+    unidadMedida: str = "43"
+    precioUnitarioItem: str
+    montoItem: str
+
+
+class ECFv2InformacionReferencia(BaseModel):
+    ncfModificado: str
+    fechaNcfModificado: str
+    codigoModificacion: str = "1"
+    razonModificacion: Optional[str] = None
+
+
+class ECFv2EmitRequest(BaseModel):
+    tipoEcf: str = "31"
+    tipoPago: Optional[str] = "2"
+    idDoc: Optional[ECFv2IdDoc] = None
+    comprador: ECFv2Comprador
+    totales: ECFv2Totales
+    items: List[ECFv2Item]
+    informacionReferencia: Optional[ECFv2InformacionReferencia] = None
+    context: Optional[str] = "custom_v2"
+    user_id: Optional[str] = None
+    concept: Optional[str] = None
+
+
+
 
