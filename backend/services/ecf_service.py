@@ -178,23 +178,21 @@ class ECFService:
             imecf_payload = {
                 {
                   "tipoEcf": "31",
-                  "tipoPago": "2",
+                  "tipoPago": "1",
                   "idDoc": {
                     "fechaLimitePago": "12-12-2026"
                   },
                   "comprador": {
-                    "rncComprador":  clean_comp,
+                    "rncComprador": clean_comp,
                     "razonSocialComprador": razon_comp
                   },
                   "totales": {
                     "montoGravadoTotal": f"{subtotal_dop:.2f}",
                     "montoGravadoI1": f"{subtotal_dop:.2f}",
-                    "montoExento": "0",
                     "itbis1": "18",
                     "totalItbis": f"{itbis_dop:.2f}",
                     "totalItbis1":f"{itbis_dop:.2f}",
                     "montoTotal": f"{total_dop:.2f}",
-                    "montoNoFacturable": "0"
                   },
                   "items": [
                     {
