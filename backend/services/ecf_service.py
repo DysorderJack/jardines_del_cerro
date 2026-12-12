@@ -193,7 +193,7 @@ class ECFService:
                     "itbis1": "18",
                     "totalItbis": f"{itbis_dop:.2f}",
                     "totalItbis1":f"{itbis_dop:.2f}",
-                    "montoTotal": f"{total_dop:.2f},
+                    "montoTotal": f"{total_dop:.2f}",
                     "montoNoFacturable": "0"
                   },
                   "items": [
