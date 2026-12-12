@@ -178,7 +178,7 @@ class ECFService:
             imecf_payload = {
                 "ECF": {
                     "Encabezado": {
-                        "Version": "1.0",
+                        "Version": "2.0",
                         "IdDoc": {
                             "TipoeCF": "31",
                             "IndicadorEnvioDiferido": "1",
